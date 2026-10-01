@@ -1,0 +1,40 @@
+﻿name: Runner Test
+
+on:
+  push:
+    branches:
+      - master
+  workflow_dispatch:
+
+jobs:
+  test-runner:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Show runner information
+        run: |
+          echo "================================"
+          echo "GITEA ACTIONS RUNNER WORKING"
+          echo "================================"
+          echo "Architecture:"
+          uname -m
+          echo "Operating system:"
+          uname -a
+          echo "Current user:"
+          whoami
+
+      - name: Inspect repository
+        run: |
+          echo "Repository directory:"
+          pwd
+          echo "Repository files:"
+          ls -la
+
+      - name: Verify project files
+        run: |
+          test -f package.json && echo "package.json found"
+          test -f src-tauri/Cargo.toml && echo "Rust project found"
+          echo "All checks completed"

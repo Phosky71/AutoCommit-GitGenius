@@ -158,7 +158,11 @@ pub async fn ask_llm_if_ready(
     // Truncar para no quemar tokens con diffs masivos en la evaluación
     let max_diff = 4000;
     let diff_text = if diff_content.len() > max_diff {
-        format!("(Diff truncated)...\n{}", &diff_content[..max_diff])
+        // FIX AUD-001: truncado seguro en frontera de carácter UTF-8
+        format!(
+            "(Diff truncated)...\n{}",
+            crate::utils_diff::truncate_at_char_boundary(diff_content, max_diff)
+        )
     } else {
         diff_content.to_string()
     };

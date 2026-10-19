@@ -5,6 +5,7 @@ mod llm;
 mod git;
 mod commands;
 mod timer;
+mod utils_diff;
 
 use config::AppState;
 use commands::*;

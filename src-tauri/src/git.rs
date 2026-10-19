@@ -92,7 +92,11 @@ pub async fn llm_commit_message(
 ) -> (String, bool) {
     let max_diff = if provider.requires_api_key() { 16_000 } else { 8_000 };
     let diff_text = if diff_content.len() > max_diff {
-        format!("(Diff truncated)...\n{}", &diff_content[..max_diff])
+        // FIX AUD-001: truncado seguro en frontera de carácter UTF-8
+        format!(
+            "(Diff truncated)...\n{}",
+            crate::utils_diff::truncate_at_char_boundary(diff_content, max_diff)
+        )
     } else {
         diff_content.to_string()
     };

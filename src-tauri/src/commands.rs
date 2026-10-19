@@ -118,9 +118,7 @@ pub async fn confirm_commit(
     // siguiente ciclo del timer podrá re-emitir una nueva petición.
     {
         let mut c = state.config.lock().map_err(|e| e.to_string())?;
-        if let Some(r) = c.repos.iter_mut().find(|r| r.path == path) {
-            r.pending_approval = false;
-        }
+        crate::config::set_pending_approval(&mut c, &path, false);
         persist_config(&c)?;
     }
 
@@ -297,8 +295,8 @@ pub async fn cancel_pending(path: String, state: State<'_, AppState>) -> Result<
         let mut trigger_mode = String::new();
         if let Some(r) = c.repos.iter_mut().find(|r| r.path == path) {
             trigger_mode = r.trigger_mode.clone();
-            r.pending_approval = false;
         }
+        crate::config::set_pending_approval(&mut c, &path, false);
         persist_config(&c)?;
         trigger_mode
     };

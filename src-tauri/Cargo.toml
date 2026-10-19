@@ -17,3 +17,8 @@ once_cell = "1.21.3"
 
 [build-dependencies]
 tauri-build = { version = "=2.6.2", features = [] }
+
+[dev-dependencies]
+# Solo para los tests de integración: habilita `tauri::test::mock_app()`
+# (runtime simulado, sin ventana). No afecta a los builds de release.
+tauri = { version = "=2.10.3", features = ["test"] }

@@ -260,7 +260,7 @@ pub async fn acquire_repo_slot_from_map(
 
 // ---------- PUBLIC TYPES ----------
 
-#[derive(Serialize, Deserialize, Clone)]
+#[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct DiffStatsPublic {
     pub files_changed: usize,
     pub insertions: usize,
@@ -268,7 +268,7 @@ pub struct DiffStatsPublic {
     pub estimated_tokens: usize,
 }
 
-#[derive(Serialize, Deserialize, Clone)]
+#[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct PendingCommit {
     #[serde(default)]
     pub repo_path: String,
@@ -279,7 +279,7 @@ pub struct PendingCommit {
     pub files_changed_list: Vec<String>,
 }
 
-#[derive(Serialize, Deserialize, Clone)]
+#[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct CommitResult {
     #[serde(default)]
     pub repo_path: String,
@@ -307,7 +307,56 @@ pub fn sanitize_timestamp(ts: u64) -> u64 {
     }
 }
 
+// ---------- CONFIG PATH OVERRIDE (solo tests) ----------
+// Permite que los tests de integración persistan la config en un directorio
+// temporal. Nunca se activa en producción (solo lo llama el código de test),
+// y evita por completo tocar el config.json real del usuario.
+#[cfg(test)]
+static CONFIG_PATH_OVERRIDE: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+#[cfg(test)]
+#[doc(hidden)]
+pub fn set_config_path_override(path: PathBuf) -> std::result::Result<(), String> {
+    let mut guard = CONFIG_PATH_OVERRIDE.lock().map_err(|e| e.to_string())?;
+    *guard = Some(path);
+    Ok(())
+}
+
+#[cfg(test)]
+#[doc(hidden)]
+pub fn clear_config_path_override() {
+    if let Ok(mut guard) = CONFIG_PATH_OVERRIDE.lock() {
+        *guard = None;
+    }
+}
+
+/// FIX AUD-009: marca (o limpia) la aprobación pendiente de un repositorio.
+/// Devuelve true si el repo existe en la configuración y se ha actualizado.
+pub fn set_pending_approval(config: &mut AppConfig, repo_path: &str, value: bool) -> bool {
+    if let Some(r) = config.repos.iter_mut().find(|r| r.path == repo_path) {
+        r.pending_approval = value;
+        true
+    } else {
+        false
+    }
+}
+
 pub fn get_config_path() -> Result<PathBuf> {
+    // Solo tests: ruta alternativa de configuración (nunca en producción)
+    #[cfg(test)]
+    {
+        let override_path = {
+            let guard = CONFIG_PATH_OVERRIDE.lock().map_err(|e| e.to_string())?;
+            guard.clone()
+        };
+        if let Some(p) = override_path {
+            if let Some(dir) = p.parent() {
+                fs::create_dir_all(dir).map_err(|e| format!("Create dir error: {}", e))?;
+            }
+            return Ok(p);
+        }
+    }
+
     let mut path =
         dirs::config_dir().ok_or_else(|| "Failed to get config directory".to_string())?;
     path.push("auto-commit-app");

@@ -2,6 +2,8 @@
 
 mod commands;
 mod config;
+#[cfg(test)]
+mod flow_tests;
 mod git;
 mod llm;
 mod timer;

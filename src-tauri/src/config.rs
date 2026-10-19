@@ -1,10 +1,10 @@
 use serde::{Deserialize, Serialize};
+use std::collections::hash_map::DefaultHasher;
 use std::fs;
+use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
-use std::hash::{Hash, Hasher};
-use std::collections::hash_map::DefaultHasher;
 
 pub type Result<T> = std::result::Result<T, String>;
 
@@ -30,39 +30,44 @@ pub enum LlmProvider {
 impl LlmProvider {
     pub fn default_base_url(&self) -> &'static str {
         match self {
-            LlmProvider::LmStudio   => "http://localhost:1234/v1",
-            LlmProvider::Ollama     => "http://localhost:11434/v1",
-            LlmProvider::LocalAi    => "http://localhost:8080/v1",
-            LlmProvider::Custom     => "http://localhost:8000/v1",
-            LlmProvider::OpenAi     => "https://api.openai.com/v1",
-            LlmProvider::Groq       => "https://api.groq.com/openai/v1",
-            LlmProvider::Gemini     => "https://generativelanguage.googleapis.com/v1beta/openai",
-            LlmProvider::Anthropic  => "https://api.anthropic.com/v1",
-            LlmProvider::Mistral    => "https://api.mistral.ai/v1",
-            LlmProvider::Together   => "https://api.together.xyz/v1",
+            LlmProvider::LmStudio => "http://localhost:1234/v1",
+            LlmProvider::Ollama => "http://localhost:11434/v1",
+            LlmProvider::LocalAi => "http://localhost:8080/v1",
+            LlmProvider::Custom => "http://localhost:8000/v1",
+            LlmProvider::OpenAi => "https://api.openai.com/v1",
+            LlmProvider::Groq => "https://api.groq.com/openai/v1",
+            LlmProvider::Gemini => "https://generativelanguage.googleapis.com/v1beta/openai",
+            LlmProvider::Anthropic => "https://api.anthropic.com/v1",
+            LlmProvider::Mistral => "https://api.mistral.ai/v1",
+            LlmProvider::Together => "https://api.together.xyz/v1",
             LlmProvider::OpenRouter => "https://openrouter.ai/api/v1",
         }
     }
     pub fn default_model(&self) -> &'static str {
         match self {
-            LlmProvider::LmStudio   => "local-model",
-            LlmProvider::Ollama     => "llama3.2",
-            LlmProvider::LocalAi    => "gpt-4",
-            LlmProvider::Custom     => "local-model",
-            LlmProvider::OpenAi     => "gpt-4o-mini",
-            LlmProvider::Groq       => "llama-3.3-70b-versatile",
-            LlmProvider::Gemini     => "gemini-2.0-flash",
-            LlmProvider::Anthropic  => "claude-3-5-haiku-20241022",
-            LlmProvider::Mistral    => "mistral-small-latest",
-            LlmProvider::Together   => "meta-llama/Llama-3-8b-chat-hf",
+            LlmProvider::LmStudio => "local-model",
+            LlmProvider::Ollama => "llama3.2",
+            LlmProvider::LocalAi => "gpt-4",
+            LlmProvider::Custom => "local-model",
+            LlmProvider::OpenAi => "gpt-4o-mini",
+            LlmProvider::Groq => "llama-3.3-70b-versatile",
+            LlmProvider::Gemini => "gemini-2.0-flash",
+            LlmProvider::Anthropic => "claude-3-5-haiku-20241022",
+            LlmProvider::Mistral => "mistral-small-latest",
+            LlmProvider::Together => "meta-llama/Llama-3-8b-chat-hf",
             LlmProvider::OpenRouter => "openai/gpt-4o-mini",
         }
     }
     pub fn requires_api_key(&self) -> bool {
-        matches!(self,
-            LlmProvider::OpenAi | LlmProvider::Groq | LlmProvider::Gemini |
-            LlmProvider::Anthropic | LlmProvider::Mistral |
-            LlmProvider::Together | LlmProvider::OpenRouter
+        matches!(
+            self,
+            LlmProvider::OpenAi
+                | LlmProvider::Groq
+                | LlmProvider::Gemini
+                | LlmProvider::Anthropic
+                | LlmProvider::Mistral
+                | LlmProvider::Together
+                | LlmProvider::OpenRouter
         )
     }
     pub fn is_anthropic(&self) -> bool {
@@ -89,7 +94,9 @@ pub fn calculate_hash<T: Hash>(t: &T) -> u64 {
     s.finish()
 }
 
-fn default_trigger_mode() -> String { "interval".to_string() }
+fn default_trigger_mode() -> String {
+    "interval".to_string()
+}
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct RepoEntry {
@@ -111,7 +118,6 @@ pub struct RepoEntry {
     pub commit_prefix: String,
     pub last_commit_time: u64,
     pub cooldown_minutes: u64,
-
 }
 
 // ---------- HISTORY ----------
@@ -160,7 +166,9 @@ pub struct AppConfig {
     pub commit_history: Vec<CommitHistoryEntry>,
 }
 
-fn default_theme() -> String { "dark".to_string() }
+fn default_theme() -> String {
+    "dark".to_string()
+}
 
 impl Default for AppConfig {
     fn default() -> Self {
@@ -241,17 +249,24 @@ pub struct CommitResult {
 // ---------- HELPERS ----------
 
 pub fn now_unix() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
 }
 
 pub fn sanitize_timestamp(ts: u64) -> u64 {
     let now = now_unix();
-    if ts > now + 60 { 0 } else { ts }
+    if ts > now + 60 {
+        0
+    } else {
+        ts
+    }
 }
 
 pub fn get_config_path() -> Result<PathBuf> {
-    let mut path = dirs::config_dir()
-        .ok_or_else(|| "Failed to get config directory".to_string())?;
+    let mut path =
+        dirs::config_dir().ok_or_else(|| "Failed to get config directory".to_string())?;
     path.push("auto-commit-app");
     fs::create_dir_all(&path).map_err(|e| format!("Create dir error: {}", e))?;
     path.push("config.json");
@@ -260,7 +275,9 @@ pub fn get_config_path() -> Result<PathBuf> {
 
 pub fn mask_api_key(key: &str) -> String {
     let chars_count = key.chars().count();
-    if chars_count <= 4 { return "****".to_string(); }
+    if chars_count <= 4 {
+        return "****".to_string();
+    }
 
     let last_four: String = key.chars().skip(chars_count - 4).collect();
     format!("sk-...{}", last_four)

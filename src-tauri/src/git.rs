@@ -3,9 +3,7 @@ use std::process::Command;
 #[cfg(target_os = "windows")]
 use std::os::windows::process::CommandExt;
 
-use crate::config::{
-    CommitResult, DiffStatsPublic, LlmProvider, PendingCommit, Result, SmartMode,
-};
+use crate::config::{CommitResult, DiffStatsPublic, LlmProvider, PendingCommit, Result, SmartMode};
 use crate::llm::call_llm;
 
 // ---------- HELPER PARA OCULTAR VENTANA DE CONSOLA EN WINDOWS ----------
@@ -90,7 +88,11 @@ pub async fn llm_commit_message(
     diff_content: &str,
     stats: &DiffStats,
 ) -> (String, bool) {
-    let max_diff = if provider.requires_api_key() { 16_000 } else { 8_000 };
+    let max_diff = if provider.requires_api_key() {
+        16_000
+    } else {
+        8_000
+    };
     let diff_text = if diff_content.len() > max_diff {
         // FIX AUD-001: truncado seguro en frontera de carácter UTF-8
         format!(
@@ -152,7 +154,9 @@ pub async fn run_commit_internal(
 
     // 1. Stage (solo si no es dry run)
     if !dry_run {
-        let add_status = git_command(path).args(["add", "."]).status()
+        let add_status = git_command(path)
+            .args(["add", "."])
+            .status()
             .map_err(|e| format!("Git add error: {}", e))?;
 
         if !add_status.success() {
@@ -163,15 +167,24 @@ pub async fn run_commit_internal(
     // 2. Diff (FIX: Manejo del Dry Run para detectar cambios staged + unstaged)
     let diff_args = if dry_run {
         // Comprobamos si HEAD existe (si no es el primer commit del repo)
-        let has_head = git_command(path).args(["rev-parse", "--verify", "HEAD"])
-            .output().map(|o| o.status.success()).unwrap_or(false);
+        let has_head = git_command(path)
+            .args(["rev-parse", "--verify", "HEAD"])
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false);
 
-        if has_head { vec!["diff", "HEAD"] } else { vec!["diff"] }
+        if has_head {
+            vec!["diff", "HEAD"]
+        } else {
+            vec!["diff"]
+        }
     } else {
         vec!["diff", "--cached"]
     };
 
-    let diff_out = git_command(path).args(&diff_args).output()
+    let diff_out = git_command(path)
+        .args(&diff_args)
+        .output()
         .map_err(|e| format!("Git diff error: {}", e))?;
 
     let diff_content = String::from_utf8_lossy(&diff_out.stdout);
@@ -203,7 +216,8 @@ pub async fn run_commit_internal(
             SmartMode::Never => (generate_fallback_message(&stats), false),
             SmartMode::Smart => {
                 if stats.is_significant {
-                    llm_commit_message(provider, base_url, model, api_key, &diff_content, &stats).await
+                    llm_commit_message(provider, base_url, model, api_key, &diff_content, &stats)
+                        .await
                 } else {
                     (generate_fallback_message(&stats), false)
                 }
@@ -266,8 +280,15 @@ pub async fn run_commit_internal(
     }
 
     let files_changed_list: Vec<String> = git_command(path)
-        .args(["diff", "--cached", "--name-only"]).output()
-        .map(|o| String::from_utf8_lossy(&o.stdout).lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect())
+        .args(["diff", "--cached", "--name-only"])
+        .output()
+        .map(|o| {
+            String::from_utf8_lossy(&o.stdout)
+                .lines()
+                .map(|l| l.trim().to_string())
+                .filter(|l| !l.is_empty())
+                .collect()
+        })
         .unwrap_or_default();
 
     let diff_preview: String = diff_content.lines().take(60).collect::<Vec<_>>().join("\n");
@@ -290,11 +311,16 @@ pub async fn run_commit_internal(
     }
 
     // 5. Commit
-    let commit_status = git_command(path).args(["commit", "-m", &clean_message]).status()
+    let commit_status = git_command(path)
+        .args(["commit", "-m", &clean_message])
+        .status()
         .map_err(|e| format!("Git commit error: {}", e))?;
 
     if !commit_status.success() {
-        return Err(format!("Git commit failed with exit code: {}", commit_status));
+        return Err(format!(
+            "Git commit failed with exit code: {}",
+            commit_status
+        ));
     }
 
     // 6. Push opcional con Token Obligatorio
@@ -308,7 +334,8 @@ pub async fn run_commit_internal(
 
             // Usamos vec! para evitar el error [E0282]
             let remote_args = vec!["remote", "get-url", push_remote];
-            if let Ok(out) = git_command(path).args(&remote_args).output() { // (o sin .await si dejaste el síncrono)
+            if let Ok(out) = git_command(path).args(&remote_args).output() {
+                // (o sin .await si dejaste el síncrono)
                 let url = String::from_utf8_lossy(&out.stdout).trim().to_string();
                 if url.starts_with("https://") {
                     // Quitamos el https:// inicial
@@ -333,11 +360,16 @@ pub async fn run_commit_internal(
             push_args.push(push_branch.to_string());
 
             // Al remover el .await arreglamos el error [E0277]
-            let push_status = git_command(path).args(&push_args).status()
+            let push_status = git_command(path)
+                .args(&push_args)
+                .status()
                 .map_err(|e| format!("Git push error: {}", e))?;
 
             if !push_status.success() {
-                clean_message = format!("{} (⚠️ Push failed: Invalid Token or Branch)", clean_message);
+                clean_message = format!(
+                    "{} (⚠️ Push failed: Invalid Token or Branch)",
+                    clean_message
+                );
             }
         }
     }

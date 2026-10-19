@@ -69,14 +69,17 @@ pub async fn run_commit(path: String, state: State<'_, AppState>) -> Result<Comm
         hitl,
         &git_token,
     )
-        .await?;
+    .await?;
 
     if result.pending_approval.is_none()
         && result.message != "No changes to commit"
         && !result.message.starts_with("Cooldown")
     {
         let stats = result.diff_stats.clone().unwrap_or(DiffStatsPublic {
-            files_changed: 0, insertions: 0, deletions: 0, estimated_tokens: 0,
+            files_changed: 0,
+            insertions: 0,
+            deletions: 0,
+            estimated_tokens: 0,
         });
         let entry = CommitHistoryEntry {
             timestamp: now_unix(),
@@ -110,35 +113,56 @@ pub async fn confirm_commit(
         let c = state.config.lock().map_err(|e| e.to_string())?;
         let repo = c.repos.iter().find(|r| r.path == path);
         (
-            repo.map(|r| r.push_remote.clone()).unwrap_or(c.push_remote.clone()),
-            repo.map(|r| r.push_branch.clone()).unwrap_or(c.push_branch.clone()),
+            repo.map(|r| r.push_remote.clone())
+                .unwrap_or(c.push_remote.clone()),
+            repo.map(|r| r.push_branch.clone())
+                .unwrap_or(c.push_branch.clone()),
             c.git_token.clone(),
         )
     };
 
     // EL NUEVO BLOQUEO: Si quiere hacer push pero no hay token, cortamos la ejecución.
     if push_enabled && git_token.trim().is_empty() {
-        return Err("Git Token is required for pushing. Please add it in Settings, or disable Push.".to_string());
+        return Err(
+            "Git Token is required for pushing. Please add it in Settings, or disable Push."
+                .to_string(),
+        );
     }
 
-    let add_status = git_command(&path).args(["add", "."]).status()
+    let add_status = git_command(&path)
+        .args(["add", "."])
+        .status()
         .map_err(|e| format!("Git add error: {}", e))?;
-    if !add_status.success() { return Err(format!("Git add failed: {}", add_status)); }
+    if !add_status.success() {
+        return Err(format!("Git add failed: {}", add_status));
+    }
 
-    let diff_check = git_command(&path).args(["diff", "--cached", "--quiet"]).status()
+    let diff_check = git_command(&path)
+        .args(["diff", "--cached", "--quiet"])
+        .status()
         .map_err(|e| format!("Git diff check error: {}", e))?;
-    if diff_check.success() { return Err("No staged changes to commit".to_string()); }
+    if diff_check.success() {
+        return Err("No staged changes to commit".to_string());
+    }
 
     // Commit
-    let commit_status = git_command(&path).args(["commit", "-m", &message]).status()
+    let commit_status = git_command(&path)
+        .args(["commit", "-m", &message])
+        .status()
         .map_err(|e| format!("Git commit error: {}", e))?;
-    if !commit_status.success() { return Err(format!("Git commit failed: {}", commit_status)); }
+    if !commit_status.success() {
+        return Err(format!("Git commit failed: {}", commit_status));
+    }
 
     // Tag
     if let Some(t) = &tag {
-        let tag_status = git_command(&path).args(["tag", t]).status()
+        let tag_status = git_command(&path)
+            .args(["tag", t])
+            .status()
             .map_err(|e| format!("Git tag error: {}", e))?;
-        if !tag_status.success() { return Err(format!("Git tag failed: {}", tag_status)); }
+        if !tag_status.success() {
+            return Err(format!("Git tag failed: {}", tag_status));
+        }
     }
 
     let mut final_message = message.clone();
@@ -153,7 +177,8 @@ pub async fn confirm_commit(
         if let Ok(out) = git_command(&path).args(&remote_args).output() {
             let url = String::from_utf8_lossy(&out.stdout).trim().to_string();
             if url.starts_with("https://") {
-                target_remote = url.replacen("https://", &format!("https://{}@", git_token.trim()), 1);
+                target_remote =
+                    url.replacen("https://", &format!("https://{}@", git_token.trim()), 1);
                 push_args.push("-c".to_string());
                 push_args.push("credential.helper=".to_string());
             }
@@ -166,17 +191,24 @@ pub async fn confirm_commit(
         let mut branch_args = push_args.clone();
         branch_args.push(push_branch.clone());
 
-        let push_status = git_command(&path).args(&branch_args).status()
+        let push_status = git_command(&path)
+            .args(&branch_args)
+            .status()
             .map_err(|e| format!("Git push error: {}", e))?;
 
         if !push_status.success() {
-            final_message = format!("{} (⚠️ Push failed: Check Token permissions)", final_message);
+            final_message = format!(
+                "{} (⚠️ Push failed: Check Token permissions)",
+                final_message
+            );
         } else if let Some(t) = &tag {
             // Hacemos el push del tag
             let mut tag_args = push_args.clone();
             tag_args.push(t.clone());
 
-            let push_tag_status = git_command(&path).args(&tag_args).status()
+            let push_tag_status = git_command(&path)
+                .args(&tag_args)
+                .status()
                 .map_err(|e| format!("Git push tag error: {}", e))?;
 
             if !push_tag_status.success() {
@@ -190,11 +222,16 @@ pub async fn confirm_commit(
         repo_path: path.clone(),
         message: final_message.clone(),
         used_llm,
-        files_changed: 0, insertions: 0, deletions: 0, estimated_tokens: 0,
+        files_changed: 0,
+        insertions: 0,
+        deletions: 0,
+        estimated_tokens: 0,
     };
 
     let mut c = state.config.lock().map_err(|e| e.to_string())?;
-    if let Some(r) = c.repos.iter_mut().find(|r| r.path == path) { r.last_commit_time = now_unix(); }
+    if let Some(r) = c.repos.iter_mut().find(|r| r.path == path) {
+        r.last_commit_time = now_unix();
+    }
     push_history(&mut c, entry)?;
 
     Ok(CommitResult {
@@ -210,17 +247,41 @@ pub async fn confirm_commit(
 pub async fn dry_run_commit(path: String, state: State<'_, AppState>) -> Result<CommitResult> {
     let (provider, base_url, model, api_key, smart_mode, threshold, commit_prefix) = {
         let c = state.config.lock().map_err(|e| e.to_string())?;
-        let repo_prefix = c.repos.iter().find(|r| r.path == path)
-            .map(|r| r.commit_prefix.clone()).unwrap_or_else(|| c.commit_prefix.clone());
+        let repo_prefix = c
+            .repos
+            .iter()
+            .find(|r| r.path == path)
+            .map(|r| r.commit_prefix.clone())
+            .unwrap_or_else(|| c.commit_prefix.clone());
         (
-            c.provider.clone(), c.llm_base_url.clone(), c.llm_model_name.clone(),
-            c.llm_api_key.clone(), c.smart_mode.clone(), c.smart_threshold_lines, repo_prefix,
+            c.provider.clone(),
+            c.llm_base_url.clone(),
+            c.llm_model_name.clone(),
+            c.llm_api_key.clone(),
+            c.smart_mode.clone(),
+            c.smart_threshold_lines,
+            repo_prefix,
         )
     };
     run_commit_internal(
-        &path, &provider, &base_url, &model, &api_key, &smart_mode, threshold, false,
-        "origin", "main", &commit_prefix, 0, 0, true, false, ""
-    ).await
+        &path,
+        &provider,
+        &base_url,
+        &model,
+        &api_key,
+        &smart_mode,
+        threshold,
+        false,
+        "origin",
+        "main",
+        &commit_prefix,
+        0,
+        0,
+        true,
+        false,
+        "",
+    )
+    .await
 }
 
 #[tauri::command]
@@ -298,14 +359,27 @@ pub async fn list_remote_branches(path: String) -> Result<Vec<String>> {
 
 #[tauri::command]
 pub async fn get_diff_preview(path: String, state: State<'_, AppState>) -> Result<DiffStatsPublic> {
-    let threshold = state.config.lock().map_err(|e| e.to_string())?.smart_threshold_lines;
+    let threshold = state
+        .config
+        .lock()
+        .map_err(|e| e.to_string())?
+        .smart_threshold_lines;
 
-    let has_head = git_command(&path).args(["rev-parse", "--verify", "HEAD"])
-        .output().map(|o| o.status.success()).unwrap_or(false);
+    let has_head = git_command(&path)
+        .args(["rev-parse", "--verify", "HEAD"])
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false);
 
-    let args = if has_head { vec!["diff", "HEAD"] } else { vec!["diff"] };
+    let args = if has_head {
+        vec!["diff", "HEAD"]
+    } else {
+        vec!["diff"]
+    };
 
-    let out = git_command(&path).args(&args).output()
+    let out = git_command(&path)
+        .args(&args)
+        .output()
         .map_err(|e| format!("Git diff error: {}", e))?;
 
     let diff_str = String::from_utf8_lossy(&out.stdout);
@@ -321,7 +395,12 @@ pub async fn get_diff_preview(path: String, state: State<'_, AppState>) -> Resul
 
 #[tauri::command]
 pub async fn get_commit_history(state: State<'_, AppState>) -> Result<Vec<CommitHistoryEntry>> {
-    let mut h = state.config.lock().map_err(|e| e.to_string())?.commit_history.clone();
+    let mut h = state
+        .config
+        .lock()
+        .map_err(|e| e.to_string())?
+        .commit_history
+        .clone();
     h.sort_by_key(|a| std::cmp::Reverse(a.timestamp));
     Ok(h)
 }
@@ -329,7 +408,8 @@ pub async fn get_commit_history(state: State<'_, AppState>) -> Result<Vec<Commit
 #[tauri::command]
 pub async fn export_history_csv(state: State<'_, AppState>) -> Result<String> {
     let c = state.config.lock().map_err(|e| e.to_string())?;
-    let mut csv = "timestamp,repo,message,used_llm,files_changed,insertions,deletions,est_tokens\n".to_string();
+    let mut csv = "timestamp,repo,message,used_llm,files_changed,insertions,deletions,est_tokens\n"
+        .to_string();
     for e in &c.commit_history {
         csv.push_str(&format!(
             "{},{},\"{}\",{},{},{},{},{}\n",
@@ -389,26 +469,48 @@ pub async fn update_repo(repo: RepoEntry, state: State<'_, AppState>) -> Result<
 
 #[tauri::command]
 pub async fn get_repos(state: State<'_, AppState>) -> Result<Vec<RepoEntry>> {
-    Ok(state.config.lock().map_err(|e| e.to_string())?.repos.clone())
+    Ok(state
+        .config
+        .lock()
+        .map_err(|e| e.to_string())?
+        .repos
+        .clone())
 }
 
 #[tauri::command]
 pub async fn select_directory(app_handle: tauri::AppHandle) -> Result<String> {
     use tauri_plugin_dialog::DialogExt;
-    let path = app_handle.dialog().file().set_title("Selecciona el repositorio Git").blocking_pick_folder();
+    let path = app_handle
+        .dialog()
+        .file()
+        .set_title("Selecciona el repositorio Git")
+        .blocking_pick_folder();
 
     match path {
-        Some(p) => p.into_path().map(|pb| pb.to_string_lossy().replace('\\', "/")).map_err(|e| format!("Invalid path: {}", e)),
+        Some(p) => p
+            .into_path()
+            .map(|pb| pb.to_string_lossy().replace('\\', "/"))
+            .map_err(|e| format!("Invalid path: {}", e)),
         None => Err("No folder selected".to_string()),
     }
 }
 
 #[tauri::command]
 pub async fn test_connection(
-    provider: LlmProvider, base_url: String, model: String, api_key: String,
+    provider: LlmProvider,
+    base_url: String,
+    model: String,
+    api_key: String,
 ) -> Result<String> {
-    call_llm(&provider, &base_url, &model, &api_key, "Reply with exactly the word 'Connected'.").await
-        .map(|_| "Connection successful!".to_string())
+    call_llm(
+        &provider,
+        &base_url,
+        &model,
+        &api_key,
+        "Reply with exactly the word 'Connected'.",
+    )
+    .await
+    .map(|_| "Connection successful!".to_string())
 }
 
 #[tauri::command]
@@ -421,15 +523,11 @@ pub async fn open_url(url: String) -> crate::config::Result<()> {
 
     // En macOS usa el comando 'open'
     #[cfg(target_os = "macos")]
-    let _ = std::process::Command::new("open")
-        .arg(&url)
-        .spawn();
+    let _ = std::process::Command::new("open").arg(&url).spawn();
 
     // En Linux usa 'xdg-open'
     #[cfg(target_os = "linux")]
-    let _ = std::process::Command::new("xdg-open")
-        .arg(&url)
-        .spawn();
+    let _ = std::process::Command::new("xdg-open").arg(&url).spawn();
 
     Ok(())
 }
@@ -440,7 +538,10 @@ pub async fn reorder_repos(repo_ids: Vec<String>, state: State<'_, AppState>) ->
 
     // Ordenamos el vector basándonos en el índice en el que aparecen los IDs en el frontend
     c.repos.sort_by_cached_key(|r| {
-        repo_ids.iter().position(|id| id == &r.id).unwrap_or(usize::MAX)
+        repo_ids
+            .iter()
+            .position(|id| id == &r.id)
+            .unwrap_or(usize::MAX)
     });
 
     crate::config::persist_config(&c)?;

@@ -1,14 +1,14 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-mod config;
-mod llm;
-mod git;
 mod commands;
+mod config;
+mod git;
+mod llm;
 mod timer;
 mod utils_diff;
 
-use config::AppState;
 use commands::*;
+use config::AppState;
 use timer::{start_auto_commit, stop_auto_commit};
 
 fn main() {

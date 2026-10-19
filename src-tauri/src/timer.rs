@@ -1,9 +1,12 @@
 use std::sync::Arc;
+use tauri::Manager;
 use tauri::{AppHandle, Emitter};
 use tokio::time::{interval, Duration};
-use tauri::Manager;
 
-use crate::config::{AppState, CommitHistoryEntry, DiffStatsPublic, Result, now_unix, push_history, sanitize_timestamp};
+use crate::config::{
+    now_unix, push_history, sanitize_timestamp, AppState, CommitHistoryEntry, DiffStatsPublic,
+    Result,
+};
 use crate::git::run_commit_internal;
 
 #[tauri::command]
@@ -13,11 +16,13 @@ pub async fn start_auto_commit(
 ) -> Result<()> {
     {
         let mut running = state.timer_running.lock().map_err(|e| e.to_string())?;
-        if *running { return Err("Timer is already running".into()); }
+        if *running {
+            return Err("Timer is already running".into());
+        }
         *running = true;
     }
 
-    let timer_arc  = Arc::clone(&state.timer_running);
+    let timer_arc = Arc::clone(&state.timer_running);
     let config_arc = Arc::clone(&state.config);
 
     tauri::async_runtime::spawn(async move {
@@ -31,11 +36,15 @@ pub async fn start_auto_commit(
                 Ok(g) => *g,
                 Err(_) => break,
             };
-            if !is_running { break; }
+            if !is_running {
+                break;
+            }
 
-            let (provider, base_url, model, api_key,
-                smart_mode, threshold, hitl, repos, git_token) = { // FIX 1
-                let Ok(c) = config_arc.lock() else { continue; };
+            let (provider, base_url, model, api_key, smart_mode, threshold, hitl, repos, git_token) = {
+                // FIX 1
+                let Ok(c) = config_arc.lock() else {
+                    continue;
+                };
                 (
                     c.provider.clone(),
                     c.llm_base_url.clone(),
@@ -52,15 +61,19 @@ pub async fn start_auto_commit(
             let now = now_unix();
 
             for repo in &repos {
-                if !repo.enabled || !repo.timer_enabled { continue; }
+                if !repo.enabled || !repo.timer_enabled {
+                    continue;
+                }
 
                 let safe_last_commit = sanitize_timestamp(repo.last_commit_time);
                 let elapsed_minutes = (now.saturating_sub(safe_last_commit)) / 60;
 
-                if elapsed_minutes < repo.interval_minutes { continue; }
+                if elapsed_minutes < repo.interval_minutes {
+                    continue;
+                }
 
-                let path          = repo.path.clone();
-                let trigger_mode  = repo.trigger_mode.clone();
+                let path = repo.path.clone();
+                let trigger_mode = repo.trigger_mode.clone();
 
                 // --- NUEVO: AI SMART TRIGGER LOGIC ---
                 if trigger_mode == "ai" {
@@ -90,7 +103,9 @@ pub async fn start_auto_commit(
                             .map(|s| s.success())
                             .unwrap_or(false);
                         if !staged_ok {
-                            break 'ai_eval Err("Failed to stage diff for AI evaluation".to_string());
+                            break 'ai_eval Err(
+                                "Failed to stage diff for AI evaluation".to_string()
+                            );
                         }
 
                         let out = match crate::git::git_command(&path)
@@ -119,8 +134,14 @@ pub async fn start_auto_commit(
                         // la decisión del LLM. Solo se guarda si la respuesta
                         // es explícitamente "NO" (ver match de abajo).
                         match crate::llm::ask_llm_if_ready(
-                            &provider, &base_url, &model, &api_key, &diff_content
-                        ).await {
+                            &provider,
+                            &base_url,
+                            &model,
+                            &api_key,
+                            &diff_content,
+                        )
+                        .await
+                        {
                             Ok(true) => break 'ai_eval Ok(true),
                             Ok(false) => {
                                 // La IA respondió explícitamente que no está listo:
@@ -144,26 +165,43 @@ pub async fn start_auto_commit(
                     let _ = std::fs::remove_file(&temp_index);
 
                     match ai_ready {
-                        Err(_) => { continue; }          // fallo de git o del LLM: reintentar
-                        Ok(false) => { continue; }       // la IA decidió que aún no está listo
-                        Ok(true) => {}                   // listo: continúa el flujo de commit normal
+                        Err(_) => {
+                            continue;
+                        } // fallo de git o del LLM: reintentar
+                        Ok(false) => {
+                            continue;
+                        } // la IA decidió que aún no está listo
+                        Ok(true) => {} // listo: continúa el flujo de commit normal
                     }
                 }
                 // --- FIN AI SMART TRIGGER ---
 
-                let push_enabled  = repo.push_enabled;
-                let push_remote   = repo.push_remote.clone();
-                let push_branch   = repo.push_branch.clone();
+                let push_enabled = repo.push_enabled;
+                let push_remote = repo.push_remote.clone();
+                let push_branch = repo.push_branch.clone();
                 let commit_prefix = repo.commit_prefix.clone();
-                let cooldown      = repo.cooldown_minutes;
+                let cooldown = repo.cooldown_minutes;
 
                 match run_commit_internal(
-                    &path, &provider, &base_url, &model, &api_key,
-                    &smart_mode, threshold, push_enabled,
-                    &push_remote, &push_branch,
-                    &commit_prefix, cooldown, safe_last_commit, false, hitl,
-                    &git_token // FIX 1
-                ).await {
+                    &path,
+                    &provider,
+                    &base_url,
+                    &model,
+                    &api_key,
+                    &smart_mode,
+                    threshold,
+                    push_enabled,
+                    &push_remote,
+                    &push_branch,
+                    &commit_prefix,
+                    cooldown,
+                    safe_last_commit,
+                    false,
+                    hitl,
+                    &git_token, // FIX 1
+                )
+                .await
+                {
                     Ok(r) => {
                         let is_empty = r.message == "No changes to commit"
                             || r.message.starts_with("Cooldown");
@@ -176,8 +214,10 @@ pub async fn start_auto_commit(
                                 }
                             } else {
                                 let stats = r.diff_stats.clone().unwrap_or(DiffStatsPublic {
-                                    files_changed: 0, insertions: 0,
-                                    deletions: 0, estimated_tokens: 0,
+                                    files_changed: 0,
+                                    insertions: 0,
+                                    deletions: 0,
+                                    estimated_tokens: 0,
                                 });
                                 let entry = CommitHistoryEntry {
                                     timestamp: now_unix(),
@@ -190,7 +230,8 @@ pub async fn start_auto_commit(
                                     estimated_tokens: stats.estimated_tokens,
                                 };
                                 if let Ok(mut c) = config_arc.lock() {
-                                    if let Some(re) = c.repos.iter_mut().find(|re| re.path == path) {
+                                    if let Some(re) = c.repos.iter_mut().find(|re| re.path == path)
+                                    {
                                         re.last_commit_time = now_unix();
                                     }
                                     let _ = push_history(&mut c, entry);
@@ -199,7 +240,9 @@ pub async fn start_auto_commit(
                             let _ = app_handle.emit("commit-status", &r);
                         }
                     }
-                    Err(e) => { let _ = app_handle.emit("commit-error", &e); }
+                    Err(e) => {
+                        let _ = app_handle.emit("commit-error", &e);
+                    }
                 }
             }
         }

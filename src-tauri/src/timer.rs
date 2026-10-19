@@ -64,40 +64,89 @@ pub async fn start_auto_commit(
 
                 // --- NUEVO: AI SMART TRIGGER LOGIC ---
                 if trigger_mode == "ai" {
-                    // Pre-cargamos los cambios para ver el diff real
-                    let _ = crate::git::git_command(&path).args(["add", "."]).status();
+                    // FIX AUD-004 (1/3): evaluamos sobre un índice TEMPORAL
+                    // (GIT_INDEX_FILE) para no contaminar el índice real del
+                    // usuario cuando el veredicto final sea "aún no".
+                    let temp_index = std::env::temp_dir().join(format!(
+                        "auto-commit-index-{}-{}.tmp",
+                        now_unix(),
+                        std::process::id()
+                    ));
+                    // Copiamos el índice real si existe, para que el diff
+                    // refleje también lo que el usuario ya tenía staged.
+                    // (Si .git es un fichero —worktree/submodule— arrancamos
+                    // de un índice vacío y `add .` lo repuebla.)
+                    let real_index = std::path::Path::new(&path).join(".git").join("index");
+                    if let Ok(bytes) = std::fs::read(&real_index) {
+                        let _ = std::fs::write(&temp_index, &bytes);
+                    }
 
-                    if let Ok(out) = crate::git::git_command(&path).args(["diff", "--cached"]).output() {
+                    let ai_ready = 'ai_eval: {
+                        // Staging sobre el índice temporal (no el real)
+                        let staged_ok = crate::git::git_command(&path)
+                            .env("GIT_INDEX_FILE", &temp_index)
+                            .args(["add", "."])
+                            .status()
+                            .map(|s| s.success())
+                            .unwrap_or(false);
+                        if !staged_ok {
+                            break 'ai_eval Err("Failed to stage diff for AI evaluation".to_string());
+                        }
+
+                        let out = match crate::git::git_command(&path)
+                            .env("GIT_INDEX_FILE", &temp_index)
+                            .args(["diff", "--cached"])
+                            .output()
+                        {
+                            Ok(o) => o,
+                            Err(e) => break 'ai_eval Err(format!("Git diff error: {}", e)),
+                        };
                         let diff_content = String::from_utf8_lossy(&out.stdout).to_string();
 
                         if diff_content.trim().is_empty() {
-                            continue; // Nada que commitear
+                            break 'ai_eval Ok(false); // Nada que commitear
                         }
 
                         let current_hash = crate::config::calculate_hash(&diff_content);
 
-                        // AHORRO DE TOKENS: Si el diff es idéntico a la última comprobación, saltamos
+                        // AHORRO DE TOKENS: diff idéntico a la última decisión
+                        // negativa → saltamos (ver persistencia más abajo)
                         if current_hash == repo.last_checked_diff_hash {
-                            continue;
+                            break 'ai_eval Ok(false);
                         }
 
-                        // Actualizamos el hash en el estado global para la próxima vez
-                        if let Ok(mut c) = config_arc.lock() {
-                            if let Some(r) = c.repos.iter_mut().find(|r| r.id == repo.id) {
-                                r.last_checked_diff_hash = current_hash;
+                        // FIX AUD-004 (2/3): el hash ya NO se persiste antes de
+                        // la decisión del LLM. Solo se guarda si la respuesta
+                        // es explícitamente "NO" (ver match de abajo).
+                        match crate::llm::ask_llm_if_ready(
+                            &provider, &base_url, &model, &api_key, &diff_content
+                        ).await {
+                            Ok(true) => break 'ai_eval Ok(true),
+                            Ok(false) => {
+                                // La IA respondió explícitamente que no está listo:
+                                // guardamos el hash para no re-evaluar el mismo diff.
+                                if let Ok(mut c) = config_arc.lock() {
+                                    if let Some(r) = c.repos.iter_mut().find(|r| r.id == repo.id) {
+                                        r.last_checked_diff_hash = current_hash;
+                                    }
+                                }
+                                break 'ai_eval Ok(false);
+                            }
+                            Err(e) => {
+                                // FIX AUD-004 (3/3): si el LLM falla NO se persiste
+                                // el hash; el próximo tick reintentará la evaluación.
+                                break 'ai_eval Err(e);
                             }
                         }
+                    };
 
-                        // Preguntamos al LLM si el código está listo
-                        let is_ready = crate::llm::ask_llm_if_ready(
-                            &provider, &base_url, &model, &api_key, &diff_content
-                        ).await.unwrap_or(false);
+                    // Limpieza del índice temporal en todos los casos
+                    let _ = std::fs::remove_file(&temp_index);
 
-                        if !is_ready {
-                            continue; // La IA decidió que aún no está listo
-                        }
-                    } else {
-                        continue; // Fallo al intentar extraer el diff
+                    match ai_ready {
+                        Err(_) => { continue; }          // fallo de git o del LLM: reintentar
+                        Ok(false) => { continue; }       // la IA decidió que aún no está listo
+                        Ok(true) => {}                   // listo: continúa el flujo de commit normal
                     }
                 }
                 // --- FIN AI SMART TRIGGER ---

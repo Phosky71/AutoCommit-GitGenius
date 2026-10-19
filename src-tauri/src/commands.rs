@@ -160,6 +160,17 @@ pub async fn confirm_commit(
         return Err("No staged changes to commit".to_string());
     }
 
+    // FIX AUD-015: capturar stats reales ANTES de crear el commit. El numstat
+    // se parsea por tabulador (parse_numstat) y los tokens se estiman con la
+    // misma heurística aproximada que usa analyze_diff (~4 bytes/token).
+    let numstat_out = git_command(&path)
+        .args(["diff", "--cached", "--numstat"])
+        .output()
+        .map_err(|e| format!("Git numstat error: {}", e))?;
+    let (numstat_files, insertions, deletions) =
+        parse_numstat(&String::from_utf8_lossy(&numstat_out.stdout));
+    let estimated_tokens = (insertions + deletions) * 8;
+
     // Commit
     let commit_status = git_command(&path)
         .args(["commit", "-m", &message])
@@ -237,10 +248,11 @@ pub async fn confirm_commit(
         repo_path: path.clone(),
         message: final_message.clone(),
         used_llm,
-        files_changed: 0,
-        insertions: 0,
-        deletions: 0,
-        estimated_tokens: 0,
+        // FIX AUD-015: stats reales del diff staged en el momento del commit
+        files_changed: numstat_files,
+        insertions,
+        deletions,
+        estimated_tokens,
     };
 
     let mut c = state.config.lock().map_err(|e| e.to_string())?;
@@ -252,7 +264,9 @@ pub async fn confirm_commit(
     Ok(CommitResult {
         repo_path: path.clone(),
         message: final_message,
-        used_llm: false,
+        // FIX AUD-015: devolver el used_llm real (proviene del PendingCommit
+        // que generó el mensaje), no false fijo
+        used_llm,
         diff_stats: None,
         pending_approval: None,
     })
@@ -590,4 +604,68 @@ pub async fn reorder_repos(repo_ids: Vec<String>, state: State<'_, AppState>) ->
 
     crate::config::persist_config(&c)?;
     Ok(())
+}
+
+// FIX AUD-015: parseo puro de `git diff --cached --numstat`.
+// Formato por línea: "<insertions>\t<deletions>\t<path>" donde binarios usan
+// '-' en ambos campos, y renombrados llegan como "old => new" (o con llaves
+// en paths parciales) solo en la 3.ª columna. Líneas vacías se ignoran.
+pub fn parse_numstat(output: &str) -> (usize, usize, usize) {
+    let mut files_changed = 0usize;
+    let mut insertions = 0usize;
+    let mut deletions = 0usize;
+
+    for line in output.lines() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        let mut parts = line.split('\t');
+        let (Some(ins), Some(del), Some(_path)) = (parts.next(), parts.next(), parts.next()) else {
+            continue; // línea sin las 3 columnas: ignorar
+        };
+
+        files_changed += 1;
+        // '-' (binario) o cualquier no-numérico cuenta como 0 líneas
+        insertions += ins.trim().parse::<usize>().unwrap_or(0);
+        deletions += del.trim().parse::<usize>().unwrap_or(0);
+    }
+
+    (files_changed, insertions, deletions)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_numstat;
+
+    #[test]
+    fn normal_lines_add_up() {
+        let out = "10\t3\tsrc/app.rs\n2\t0\tREADME.md\n";
+        assert_eq!(parse_numstat(out), (2, 12, 3));
+    }
+
+    #[test]
+    fn binary_files_are_counted_but_not_as_lines() {
+        // '-' en numstat = binario (caso de TEST-PLAN); cuenta 1 archivo, 0 líneas
+        let out = "-\t-\tlogo.png\n5\t1\tmain.rs\n";
+        assert_eq!(parse_numstat(out), (2, 5, 1));
+    }
+
+    #[test]
+    fn renamed_files_count_as_one_file() {
+        // renombrado con flecha y con llaves: solo cambia la 3.ª columna
+        let out = "9\t2\tsrc/old.rs => src/new.rs\n1\t1\t{a/sub => b/sub}/shared.rs\n";
+        assert_eq!(parse_numstat(out), (2, 10, 3));
+    }
+
+    #[test]
+    fn empty_and_malformed_lines_are_ignored() {
+        // líneas con menos de 3 campos separados por tab se ignoran por completo
+        let out = "\n   \ngarbage-no-tabs\n7\t2\n3\t4\tvalid.rs\n";
+        assert_eq!(parse_numstat(out), (1, 3, 4));
+    }
+
+    #[test]
+    fn empty_output_returns_zeros() {
+        assert_eq!(parse_numstat(""), (0, 0, 0));
+    }
 }

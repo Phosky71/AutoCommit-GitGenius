@@ -1,4 +1,4 @@
-﻿# AUDIT-CHECKLIST — AutoCommit GitGenius
+# AUDIT-CHECKLIST — AutoCommit GitGenius
 
 Checklist de hallazgos de `docs/audit/AUDIT-REPORT.md` para ir marcando conforme se corrigen. Ordenado por sprint según `FIX-PLAN.md`.
 
@@ -62,10 +62,42 @@ Checklist de hallazgos de `docs/audit/AUDIT-REPORT.md` para ir marcando conforme
 
 ## Verificaciones transversales (al cerrar cada sprint)
 
-- [ ] `git status` limpio de archivos ajenos y solo cambios esperados
-- [ ] `cargo check` + `cargo clippy` + `cargo fmt --check` (requiere toolchain Rust — buclear manual instalado si es necesario `rustup`)
-- [ ] `cargo test` (nuevos tests de `TEST-PLAN.md`)
+- [x] `git status` limpio de archivos ajenos y solo cambios esperados
+- [x] `cargo check` + `cargo clippy` + `cargo fmt --check` (requiere toolchain Rust — buclear manual instalado si es necesario `rustup`)
+- [x] `cargo test` (nuevos tests de `TEST-PLAN.md`)
 - [ ] `npm audit` tras añadir `package-lock.json`
 - [ ] Actualizar `docs/project-state.md` y TODOLIST.MD tras cerrar los bugs principales
 - [ ] Actualizar README (Known issues, features implicadas) si cambia comportamiento visible
 - [ ] Versión: bumps coherentes en package.json + tauri.conf.json + Cargo.toml antes de cada release tag
+
+## Validación automatizada del Sprint 1 (2026-10-20)
+
+Validación ejecutada **con código** (sin pasos manuales): repositorios Git
+temporales, app simulada de Tauri (`tauri::test::mock_app`) y configuración
+persistida en un directorio temporal (override de `get_config_path` solo en
+builds de test: el `config.json` real del usuario no se lee ni se escribe).
+Suite: `cargo test` → 25 tests (16 previos + 9 de flujo).
+
+| Caso | Estado | Evidencia automatizada | Corrección |
+|---|---|---|---|
+| HITL y descarte | Superado | `hitl_el_timer_emite_una_unica_aprobacion_y_bloquea_hasta_resolverla` (1 PendingCommit por operación; el 2.º tick no emite otra; el descarte limpia el flag y en modo `ai` no deja nada staged; la confirmación commitea y registra historial) y `hitl_el_descarte_deja_el_repo_listo_para_la_siguiente_operacion` | Ninguna adicional: AUD-009 (`21f7fed`) correcto. Nota: el gate `pending_approval` se aplica al timer (según especificación); el commit manual no lo consulta |
+| Timer frente a ejecución manual | Superado (se detectó y corrigió un defecto adicional) | `el_timer_y_la_ejecucion_manual_no_producen_commits_duplicados` (1 commit exacto con ambos flujos en paralelo), `el_commit_manual_espera_al_slot_del_repo_y_no_produce_efectos` (bloqueo verificado con waker no-op, sin efectos), `los_slots_de_exclusion_son_independientes_por_repositorio`, `el_cooldown_bloquea_dentro_de_la_ventana_y_permite_el_commit_al_vencer` | **Defecto encontrado**: el timer ejecutaba el pipeline con el snapshot de `repos` del inicio del tick → con un `last_commit_time` rancio el cooldown era ineficaz. Corregido en `6dfadd4` (relectura del repo tras adquirir el slot) con test de regresión `el_timer_relee_el_cooldown_fresco_tras_adquirir_el_slot`, que **falla sin el fix** y pasa con él |
+| Estadísticas del historial | Superado (capa backend) / No automatizable (capa UI) | `confirm_commit_registra_las_estadisticas_reales_del_diff` (compara la entrada del historial con el `git diff --cached --numstat` real: fichero nuevo, modificado, binario; `used_llm` real; sin cambios staged no hay commit ni entrada) + 5 tests unitarios de `parse_numstat` (binarios `-`, renombrados `=>` y `{a => b}`, líneas malformadas/vacías, salida vacía) | Ninguna: AUD-015 (`76d2d3f`) correcto. La capa de presentación (render del panel de historial en `history.js`) no se verifica automáticamente: el frontend no tiene bundler ni runner de tests |
+| Tag duplicado | Superado | `un_tag_duplicado_no_aborta_el_commit_el_push_ni_el_historial` con remoto local bare real: 1.er commit crea y empuja el tag; 2.º commit con el mismo tag → aviso `(⚠️ Tag not created: ... already exists)`, commit creado, rama verificada en el remoto (`git log main` del remoto), historial conserva la entrada | Ninguna: AUD-005 (`fa19b06`) correcto |
+
+### Limitaciones de la validación automatizada
+
+- **Frontend (JS)**: no existe bundler ni runner de tests (`package.json` sin
+  `package-lock.json`, sin Vitest). No se verifica automáticamente el
+  `discardApproval()` del modal (botón/X/fondo/ESC) ni el render de las
+  estadísticas en el panel de historial. La capa de comandos Tauri que produce
+  los datos sí está cubierta.
+- **LLM real**: las llamadas al LLM no se prueban (requieren un servidor). El
+  modo `ai` del timer solo se ejercita en la rama de descarte (limpieza del
+  staging); la decisión `YES/NO` sigue sin cobertura automatizada (requeriría
+  un stub HTTP).
+- **Reevaluación del cooldown dentro de `run_commit_internal`**: con los
+  parámetros actuales (`last_commit_time` inmutable durante la llamada) la
+  segunda comprobación no puede rechazar por sí sola; la protección efectiva
+  frente a commits solapados la aporta el slot por repositorio (verificado
+  automatizadamente).

@@ -10,11 +10,21 @@ pub type Result<T> = std::result::Result<T, String>;
 
 // ---------- PROVIDERS ----------
 
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum LlmProvider {
-    LmStudio, Ollama, LocalAi, Custom,
-    OpenAi, Groq, Gemini, Anthropic, Mistral, Together, OpenRouter,
+    #[default]
+    LmStudio,
+    Ollama,
+    LocalAi,
+    Custom,
+    OpenAi,
+    Groq,
+    Gemini,
+    Anthropic,
+    Mistral,
+    Together,
+    OpenRouter,
 }
 
 impl LlmProvider {
@@ -55,21 +65,20 @@ impl LlmProvider {
             LlmProvider::Together | LlmProvider::OpenRouter
         )
     }
-    pub fn is_anthropic(&self) -> bool { *self == LlmProvider::Anthropic }
-}
-
-impl Default for LlmProvider {
-    fn default() -> Self { LlmProvider::LmStudio }
+    pub fn is_anthropic(&self) -> bool {
+        *self == LlmProvider::Anthropic
+    }
 }
 
 // ---------- SMART MODE ----------
 
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
 #[serde(rename_all = "snake_case")]
-pub enum SmartMode { Always, Smart, Never }
-
-impl Default for SmartMode {
-    fn default() -> Self { SmartMode::Smart }
+pub enum SmartMode {
+    Always,
+    #[default]
+    Smart,
+    Never,
 }
 
 // ---------- MULTI-REPO ----------

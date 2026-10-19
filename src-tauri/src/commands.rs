@@ -316,7 +316,7 @@ pub async fn get_diff_preview(path: String, state: State<'_, AppState>) -> Resul
 #[tauri::command]
 pub async fn get_commit_history(state: State<'_, AppState>) -> Result<Vec<CommitHistoryEntry>> {
     let mut h = state.config.lock().map_err(|e| e.to_string())?.commit_history.clone();
-    h.sort_by(|a, b| b.timestamp.cmp(&a.timestamp));
+    h.sort_by_key(|a| std::cmp::Reverse(a.timestamp));
     Ok(h)
 }
 
@@ -326,10 +326,15 @@ pub async fn export_history_csv(state: State<'_, AppState>) -> Result<String> {
     let mut csv = "timestamp,repo,message,used_llm,files_changed,insertions,deletions,est_tokens\n".to_string();
     for e in &c.commit_history {
         csv.push_str(&format!(
-            "{},{},{},{},{},{},{},{}\n",
-            e.timestamp, e.repo_path.replace(',', ";"),
-            format!("\"{}\"", e.message.replace('"', "\"\"").replace('\n', " ")),
-            e.used_llm, e.files_changed, e.insertions, e.deletions, e.estimated_tokens,
+            "{},{},\"{}\",{},{},{},{},{}\n",
+            e.timestamp,
+            e.repo_path.replace(',', ";"),
+            e.message.replace('"', "\"\"").replace('\n', " "),
+            e.used_llm,
+            e.files_changed,
+            e.insertions,
+            e.deletions,
+            e.estimated_tokens,
         ));
     }
     Ok(csv)
@@ -364,8 +369,13 @@ pub async fn update_repo(repo: RepoEntry, state: State<'_, AppState>) -> Result<
     let mut c = state.config.lock().map_err(|e| e.to_string())?;
     if let Some(r) = c.repos.iter_mut().find(|r| r.id == repo.id) {
         let old_time = r.last_commit_time;
+        // FIX AUD-003: el estado de runtime (timer y pin) no debe pisarse desde la edición
+        let old_timer_enabled = r.timer_enabled;
+        let old_pinned = r.pinned;
         *r = repo;
         r.last_commit_time = old_time;
+        r.timer_enabled = old_timer_enabled;
+        r.pinned = old_pinned;
     }
     persist_config(&c)?;
     Ok(())

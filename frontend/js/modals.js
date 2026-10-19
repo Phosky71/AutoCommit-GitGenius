@@ -177,6 +177,9 @@ async function saveRepo() {
             const current = reposList.find(r => r.id === editingRepoId);
             repoObj.enabled = current?.enabled ?? true;
             repoObj.last_commit_time = current?.last_commit_time ?? 0;
+            // FIX AUD-003: preservar el estado de runtime (timer y pin) al editar
+            repoObj.timer_enabled = current?.timer_enabled ?? false;
+            repoObj.pinned = current?.pinned ?? false;
             await api.updateRepo(repoObj);
             dom.toast('Repository updated', 'success');
         } else {

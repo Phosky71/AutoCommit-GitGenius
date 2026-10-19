@@ -22,6 +22,7 @@ export const getDiffPreview = (path) => invoke('get_diff_preview', { path });
 export const dryRunCommit = (path) => invoke('dry_run_commit', { path });
 export const runCommit = (path) => invoke('run_commit', { path });
 export const confirmCommit = (args) => invoke('confirm_commit', args);
+export const cancelPending = (path) => invoke('cancel_pending', { path });
 
 export const getCommitHistory = () => invoke('get_commit_history');
 export const clearCommitHistory = () => invoke('clear_commit_history');

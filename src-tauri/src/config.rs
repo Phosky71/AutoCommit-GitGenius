@@ -118,6 +118,11 @@ pub struct RepoEntry {
     pub commit_prefix: String,
     pub last_commit_time: u64,
     pub cooldown_minutes: u64,
+    // FIX AUD-009: aprobación HITL en curso para este repo (bloquea el siguiente
+    // tick del timer hasta que se confirme o descarte). Se persiste para que
+    // configs antiguas sin este campo sigan deserializando.
+    #[serde(default)]
+    pub pending_approval: bool,
 }
 
 // ---------- HISTORY ----------

@@ -72,6 +72,13 @@ pub async fn start_auto_commit(
                     continue;
                 }
 
+                // FIX AUD-009: repo con una aprobación HITL pendiente (modal
+                // abierto sin resolver) → no regeneramos otra PendingCommit ni
+                // llamamos de nuevo al LLM hasta que se confirme o descarte.
+                if repo.pending_approval {
+                    continue;
+                }
+
                 let path = repo.path.clone();
                 let trigger_mode = repo.trigger_mode.clone();
 
@@ -208,6 +215,15 @@ pub async fn start_auto_commit(
 
                         if !is_empty {
                             if r.pending_approval.is_some() {
+                                // FIX AUD-009: marcar "aprobación en curso" para
+                                // que el siguiente tick no duplique la llamada
+                                // LLM ni sobrescriba el modal.
+                                if let Ok(mut c) = config_arc.lock() {
+                                    if let Some(re) = c.repos.iter_mut().find(|re| re.path == path)
+                                    {
+                                        re.pending_approval = true;
+                                    }
+                                }
                                 if let Some(window) = app_handle.get_webview_window("main") {
                                     let _ = window.unminimize();
                                     let _ = window.set_focus();

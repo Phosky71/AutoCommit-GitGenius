@@ -109,6 +109,17 @@ pub async fn confirm_commit(
     tag: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<CommitResult> {
+    // FIX AUD-009: el pendiente se está resolviendo (vía modal). Liberamos el
+    // repo de forma incondicional ANTES de ejecutar: si el commit falla, el
+    // siguiente ciclo del timer podrá re-emitir una nueva petición.
+    {
+        let mut c = state.config.lock().map_err(|e| e.to_string())?;
+        if let Some(r) = c.repos.iter_mut().find(|r| r.path == path) {
+            r.pending_approval = false;
+        }
+        persist_config(&c)?;
+    }
+
     let (push_remote, push_branch, git_token) = {
         let c = state.config.lock().map_err(|e| e.to_string())?;
         let repo = c.repos.iter().find(|r| r.path == path);
@@ -241,6 +252,31 @@ pub async fn confirm_commit(
         diff_stats: None,
         pending_approval: None,
     })
+}
+
+// FIX AUD-009: descartar el modal de aprobación (Discard/Escape/click fuera)
+// libera el repo para que el timer pueda volver a evaluarlo. En modo `ai`, el
+// staging lo generó el propio flujo del timer, así que garantizamos que no
+// queda nada staged al descartar.
+#[tauri::command]
+pub async fn cancel_pending(path: String, state: State<'_, AppState>) -> Result<()> {
+    let trigger_mode = {
+        let mut c = state.config.lock().map_err(|e| e.to_string())?;
+        let mut trigger_mode = String::new();
+        if let Some(r) = c.repos.iter_mut().find(|r| r.path == path) {
+            trigger_mode = r.trigger_mode.clone();
+            r.pending_approval = false;
+        }
+        persist_config(&c)?;
+        trigger_mode
+    };
+
+    if trigger_mode == "ai" {
+        // `git reset` (mixed): deshace el stage sin borrar cambios del working tree
+        let _ = git_command(&path).args(["reset"]).status();
+    }
+
+    Ok(())
 }
 
 #[tauri::command]
@@ -458,10 +494,14 @@ pub async fn update_repo(repo: RepoEntry, state: State<'_, AppState>) -> Result<
         // FIX AUD-003: el estado de runtime (timer y pin) no debe pisarse desde la edición
         let old_timer_enabled = r.timer_enabled;
         let old_pinned = r.pinned;
+        // FIX AUD-009: el flag de aprobación pendiente es estado runtime del
+        // timer/HITL; el panel de repos nunca lo debe modificar
+        let old_pending_approval = r.pending_approval;
         *r = repo;
         r.last_commit_time = old_time;
         r.timer_enabled = old_timer_enabled;
         r.pinned = old_pinned;
+        r.pending_approval = old_pending_approval;
     }
     persist_config(&c)?;
     Ok(())

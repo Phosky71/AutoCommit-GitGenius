@@ -8,6 +8,20 @@ let dryRunPath = '';
 let approvalPath = '';
 let approvalUsedLlm = false;
 
+// FIX AUD-009: cerrar el modal de aprobación supone descartar la petición:
+// resetea el flag del repositorio en el backend (y limpia el stage en modo ai)
+async function discardApproval() {
+    document.getElementById('modal-approval').classList.remove('open');
+    if (approvalPath) {
+        const p = approvalPath;
+        approvalPath = '';
+        try {
+            await api.cancelPending(p);
+        } catch (e) { /* backend no disponible: el flag se re-extraerá por el timer */ }
+        loadRepos();
+    }
+}
+
 export function initModals() {
     // Add/Edit Repo
     document.getElementById('btn-add-repo').addEventListener('click', () => openEditRepoModal(null));
@@ -21,6 +35,23 @@ export function initModals() {
 
     // Approval
     document.getElementById('btn-confirm-approval').addEventListener('click', confirmApproval);
+    // FIX AUD-009: Discard y la X también descartan (adelantados a los
+    // handlers genéricos para que no queden como cierre sin estado)
+    document.getElementById('btn-cancel-approval').addEventListener('click', discardApproval);
+    document.getElementById('btn-close-approval-modal').addEventListener('click', discardApproval);
+
+    // FIX AUD-009: ESC sobre el modal de aprobación también es descarte.
+    // Registrado ANTES del handler genérico: aún le da tiempo a ver la clase `open`.
+    document.addEventListener('keydown', e => {
+        if (e.key === 'Escape' && document.getElementById('modal-approval').classList.contains('open')) {
+            discardApproval();
+        }
+    });
+
+    // FIX AUD-009: click en el fondo del modal de aprobación también descarta
+    document.getElementById('modal-approval').addEventListener('click', e => {
+        if (e.target === e.currentTarget) discardApproval();
+    });
 
     // Global close handlers for all modals
     document.querySelectorAll('.btn-icon, .btn-secondary').forEach(btn => {

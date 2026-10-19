@@ -19,6 +19,7 @@ fn main() {
             run_commit,
             dry_run_commit,
             confirm_commit,
+            cancel_pending,
             save_config,
             get_config,
             load_config_from_file,

@@ -197,7 +197,13 @@ pub async fn confirm_commit(
     if let Some(r) = c.repos.iter_mut().find(|r| r.path == path) { r.last_commit_time = now_unix(); }
     push_history(&mut c, entry)?;
 
-    Ok(CommitResult { message: final_message, used_llm: false, diff_stats: None, pending_approval: None })
+    Ok(CommitResult {
+        repo_path: path.clone(),
+        message: final_message,
+        used_llm: false,
+        diff_stats: None,
+        pending_approval: None,
+    })
 }
 
 #[tauri::command]

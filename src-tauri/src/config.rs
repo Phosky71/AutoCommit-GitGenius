@@ -219,6 +219,8 @@ pub struct DiffStatsPublic {
 
 #[derive(Serialize, Deserialize, Clone)]
 pub struct PendingCommit {
+    #[serde(default)]
+    pub repo_path: String,
     pub message: String,
     pub used_llm: bool,
     pub diff_stats: DiffStatsPublic,
@@ -228,6 +230,8 @@ pub struct PendingCommit {
 
 #[derive(Serialize, Deserialize, Clone)]
 pub struct CommitResult {
+    #[serde(default)]
+    pub repo_path: String,
     pub message: String,
     pub used_llm: bool,
     pub diff_stats: Option<DiffStatsPublic>,
@@ -286,4 +290,30 @@ pub fn push_history(config: &mut AppConfig, entry: CommitHistoryEntry) -> Result
 
     config.last_successful_commit = now_unix();
     persist_config(config)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // FIX AUD-002: retrocompatibilidad de config.json — un PendingCommit guardado
+    // antes de añadir repo_path debe seguir deserializando (#[serde(default)]).
+    #[test]
+    fn pending_commit_without_repo_path_deserializes() {
+        let json = r#"{"message":"m","used_llm":true,
+            "diff_stats":{"files_changed":1,"insertions":2,"deletions":0,"estimated_tokens":10},
+            "diff_preview":"d","files_changed_list":["a.rs"]}"#;
+        let p: PendingCommit = serde_json::from_str(json).expect("deser old payload");
+        assert_eq!(p.repo_path, "");
+        assert_eq!(p.message, "m");
+    }
+
+    #[test]
+    fn pending_commit_with_repo_path_deserializes() {
+        let json = r#"{"repo_path":"/repo","message":"m","used_llm":false,
+            "diff_stats":{"files_changed":0,"insertions":0,"deletions":0,"estimated_tokens":0},
+            "diff_preview":"","files_changed_list":[]}"#;
+        let p: PendingCommit = serde_json::from_str(json).expect("deser new payload");
+        assert_eq!(p.repo_path, "/repo");
+    }
 }

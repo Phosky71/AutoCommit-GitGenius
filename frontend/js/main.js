@@ -44,7 +44,9 @@ function navigateTo(section) {
 api.listen('commit-status', ev => {
     const r = ev.payload;
     if (r.pending_approval) {
-        const activeRepoPath = reposList.find(rp => rp.enabled)?.path ?? '';
+        // FIX AUD-002: usar el repo que generó la petición, no "el primer repo habilitado"
+        const activeRepoPath = r.pending_approval.repo_path
+            ?? reposList.find(rp => rp.enabled)?.path ?? '';
         openApprovalModal(activeRepoPath, r.pending_approval);
         return;
     }

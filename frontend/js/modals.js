@@ -223,6 +223,8 @@ export function openApprovalModal(path, pending) {
     approvalPath = path;
     approvalUsedLlm = pending.used_llm;
 
+    // FIX AUD-002: mostrar a qué repositorio pertenece la petición
+    document.getElementById('approval-repo-path').textContent = path || 'Unknown repository';
     document.getElementById('approval-message').value = pending.message || '';
     document.getElementById('approval-push-enabled').checked = true;
     document.getElementById('approval-tag').value = '';

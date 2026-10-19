@@ -134,6 +134,7 @@ pub async fn run_commit_internal(
         let elapsed = now_unix().saturating_sub(last_commit_time);
         if elapsed < cooldown_minutes * 60 {
             return Ok(CommitResult {
+                repo_path: path.to_string(),
                 message: format!(
                     "Cooldown active: {}s remaining",
                     cooldown_minutes * 60 - elapsed
@@ -173,6 +174,7 @@ pub async fn run_commit_internal(
 
     if diff_content.trim().is_empty() {
         return Ok(CommitResult {
+            repo_path: path.to_string(),
             message: "No changes to commit".to_string(),
             used_llm: false,
             diff_stats: None,
@@ -250,6 +252,7 @@ pub async fn run_commit_internal(
     // Dry run → salir antes de commitear
     if dry_run {
         return Ok(CommitResult {
+            repo_path: path.to_string(),
             // Añadimos salto de línea para que se lea mejor en la UI
             message: format!("[DRY RUN]\n{}", clean_message),
             used_llm,
@@ -267,10 +270,12 @@ pub async fn run_commit_internal(
 
     if human_in_the_loop {
         return Ok(CommitResult {
+            repo_path: path.to_string(),
             message: clean_message.clone(),
             used_llm,
             diff_stats: Some(stats_public.clone()),
             pending_approval: Some(PendingCommit {
+                repo_path: path.to_string(),
                 message: clean_message.clone(),
                 used_llm,
                 diff_stats: stats_public,
@@ -334,6 +339,7 @@ pub async fn run_commit_internal(
     }
 
     Ok(CommitResult {
+        repo_path: path.to_string(),
         message: clean_message,
         used_llm,
         diff_stats: Some(stats_public),

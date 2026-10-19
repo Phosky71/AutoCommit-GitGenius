@@ -5,7 +5,7 @@ Checklist de hallazgos de `docs/audit/AUDIT-REPORT.md` para ir marcando conforme
 ## Sprint 0 — Críticos
 
 - [ ] AUD-001 Panic por slicing UTF-8 al truncar diffs (`git.rs:94-97`, `llm.rs:160-163`)
-- [ ] AUD-002 HITL del timer puede commitear el repositorio equivocado (`frontend/js/main.js:44-49`)
+- [x] AUD-002 HITL del timer puede commitear el repositorio equivocado (`frontend/js/main.js:44-49`)
 - [x] AUD-003 Editar repo desactiva `timer_enabled` y pierde `pinned` (`frontend/js/modals.js:160-173`)
 - [ ] AUD-004 Modo `ai`: stage prematuro huérfano y diff sin reevaluación (`timer.rs:66-103`)
 

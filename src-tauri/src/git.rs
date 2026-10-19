@@ -311,6 +311,25 @@ pub async fn run_commit_internal(
     }
 
     // 5. Commit
+    // FIX AUD-008: re-evaluar el cooldown justo antes del commit. El check
+    // inicial (líneas anteriores del payload) puede quedar obsoleto si la
+    // llamada LLM tardó (timeout 45 s) o si otro flujo ya commiteó.
+    if !dry_run && cooldown_minutes > 0 {
+        let elapsed = now_unix().saturating_sub(last_commit_time);
+        if elapsed < cooldown_minutes * 60 {
+            return Ok(CommitResult {
+                repo_path: path.to_string(),
+                message: format!(
+                    "Cooldown active: {}s remaining",
+                    cooldown_minutes * 60 - elapsed
+                ),
+                used_llm: false,
+                diff_stats: None,
+                pending_approval: None,
+            });
+        }
+    }
+
     let commit_status = git_command(path)
         .args(["commit", "-m", &clean_message])
         .status()

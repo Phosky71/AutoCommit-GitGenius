@@ -24,6 +24,8 @@ pub async fn start_auto_commit(
 
     let timer_arc = Arc::clone(&state.timer_running);
     let config_arc = Arc::clone(&state.config);
+    // FIX AUD-008: el mapa de exclusión se captura como Arc (State no es 'static)
+    let in_flight_arc = Arc::clone(&state.in_flight);
 
     tauri::async_runtime::spawn(async move {
         let mut tick = interval(Duration::from_secs(60));
@@ -81,6 +83,16 @@ pub async fn start_auto_commit(
 
                 let path = repo.path.clone();
                 let trigger_mode = repo.trigger_mode.clone();
+
+                // FIX AUD-008: exclusión mutua por repo (timer vs commit manual).
+                // Se sostiene durante toda la iteración (evaluación ai + commit)
+                // y se libera al terminar la vuelta del for. Si el lock interno
+                // está envenenado, saltamos este repo en este tick por seguridad.
+                let _repo_slot =
+                    match crate::config::acquire_repo_slot_from_map(&in_flight_arc, &path).await {
+                        Ok(g) => g,
+                        Err(_) => continue,
+                    };
 
                 // --- NUEVO: AI SMART TRIGGER LOGIC ---
                 if trigger_mode == "ai" {

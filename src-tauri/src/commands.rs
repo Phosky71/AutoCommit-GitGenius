@@ -10,6 +10,10 @@ use crate::llm::call_llm;
 
 #[tauri::command]
 pub async fn run_commit(path: String, state: State<'_, AppState>) -> Result<CommitResult> {
+    // FIX AUD-008: exclusión mutua por repo — si el timer ya está operando este
+    // repositorio, esta llamada manual espera; y viceversa.
+    let _repo_slot = state.acquire_repo_slot(&path).await?;
+
     let (
         provider,
         base_url,

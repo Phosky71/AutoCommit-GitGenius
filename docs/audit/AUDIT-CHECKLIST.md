@@ -13,7 +13,7 @@ Checklist de hallazgos de `docs/audit/AUDIT-REPORT.md` para ir marcando conforme
 
 - [ ] AUD-005 `git tag` fallido tras commit abandona push + historial (`commands.rs:132-142`)
 - [ ] AUD-006 Inyección de token inconsistente entre timer y confirm_commit (`commands.rs:152-163`)
-- [ ] AUD-008 Race entre timer y commit manual (doble commit posible) (`timer.rs`, `commands.rs:12-98`)
+- [x] AUD-008 Race entre timer y commit manual (doble commit posible) (`timer.rs`, `commands.rs:12-98`)
 - [x] AUD-009 HITL pendiente encadenado sin guardas (`timer.rs:111-149`)
 - [ ] AUD-015 Historial de confirm_commit con stats a 0 (`commands.rs:188-200`)
 

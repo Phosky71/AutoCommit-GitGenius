@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 use std::collections::hash_map::DefaultHasher;
+use std::collections::HashMap;
 use std::fs;
 use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
@@ -206,9 +207,17 @@ impl Default for AppConfig {
 
 // ---------- STATE ----------
 
+// FIX AUD-008: mapa de exclusión por repo — path → lock por repositorio
+pub type InFlightMap = HashMap<String, Arc<tokio::sync::Mutex<()>>>;
+
 pub struct AppState {
     pub config: Arc<Mutex<AppConfig>>,
     pub timer_running: Arc<Mutex<bool>>,
+    // FIX AUD-008: exclusión mutua por repositorio entre el timer y el commit
+    // manual. Mapa path → lock; se crean locks bajo demanda. El std Mutex solo
+    // protege el mapa (jamás se mantiene durante I/O); el tokio Mutex sí puede
+    // sostenerse a través de .await sin bloquear threads.
+    pub in_flight: Arc<Mutex<InFlightMap>>,
 }
 
 impl Default for AppState {
@@ -216,8 +225,37 @@ impl Default for AppState {
         Self {
             config: Arc::new(Mutex::new(AppConfig::default())),
             timer_running: Arc::new(Mutex::new(false)),
+            in_flight: Arc::new(Mutex::new(HashMap::new())),
         }
     }
+}
+
+impl AppState {
+    /// FIX AUD-008: adquiere el slot de exclusión mutua del repositorio dado.
+    /// El guard (OwnedMutexGuard) debe mantenerse vivo hasta el final de la
+    /// operación de commit (timer o manual).
+    pub async fn acquire_repo_slot(
+        &self,
+        path: &str,
+    ) -> std::result::Result<tokio::sync::OwnedMutexGuard<()>, String> {
+        acquire_repo_slot_from_map(&self.in_flight, path).await
+    }
+}
+
+/// FIX AUD-008: variante usable desde el timer (State no es 'static, así que
+/// el spawn del timer captura solo el Arc del mapa de exclusión).
+pub async fn acquire_repo_slot_from_map(
+    in_flight: &Arc<Mutex<InFlightMap>>,
+    path: &str,
+) -> std::result::Result<tokio::sync::OwnedMutexGuard<()>, String> {
+    let entry = {
+        let mut map = in_flight.lock().map_err(|e| e.to_string())?;
+        map.entry(path.to_string())
+            .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
+            .clone()
+    };
+    let guard = entry.clone().lock_owned().await;
+    Ok(guard)
 }
 
 // ---------- PUBLIC TYPES ----------

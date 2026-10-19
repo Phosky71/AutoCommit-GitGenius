@@ -88,16 +88,17 @@ The application supports **multiple repositories simultaneously**, each with its
 
 ## Download
 
-The latest release is **v1.0.7**, available for Windows and macOS:
+The latest release is **v1.1.2**, available for Windows, macOS and Linux:
 
 | Platform | File | Size |
 |---|---|---|
-| macOS (Apple Silicon) | [AutoCommit_1.0.6_aarch64.dmg](https://github.com/Phosky71/AutoCommit-GitGenius/releases/download/v1.0.7/AutoCommit_1.0.6_aarch64.dmg) | 8.33 MB |
-| macOS (app bundle) | [AutoCommit_aarch64.app.tar.gz](https://github.com/Phosky71/AutoCommit-GitGenius/releases/download/v1.0.7/AutoCommit_aarch64.app.tar.gz) | 8.25 MB |
-| Windows (installer) | [AutoCommit_1.0.6_x64-setup.exe](https://github.com/Phosky71/AutoCommit-GitGenius/releases/download/v1.0.7/AutoCommit_1.0.6_x64-setup.exe) | 5.09 MB |
-| Windows (MSI) | [AutoCommit_1.0.6_x64_en-US.msi](https://github.com/Phosky71/AutoCommit-GitGenius/releases/download/v1.0.7/AutoCommit_1.0.6_x64_en-US.msi) | 7.74 MB |
-
-> **Note:** The release tag is `v1.0.7` but the binary filenames still show `1.0.6` due to a version bump in the tag that was not reflected in `tauri.conf.json` before building. This will be corrected in the next release.
+| Windows (installer) | [AutoCommit_1.1.2_x64-setup.exe](https://github.com/Phosky71/AutoCommit-GitGenius/releases/download/v1.1.2/AutoCommit_1.1.2_x64-setup.exe) | 5.10 MB |
+| Windows (MSI) | [AutoCommit_1.1.2_x64_en-US.msi](https://github.com/Phosky71/AutoCommit-GitGenius/releases/download/v1.1.2/AutoCommit_1.1.2_x64_en-US.msi) | 7.76 MB |
+| macOS (Apple Silicon) | [AutoCommit_1.1.2_aarch64.dmg](https://github.com/Phosky71/AutoCommit-GitGenius/releases/download/v1.1.2/AutoCommit_1.1.2_aarch64.dmg) | 9.95 MB |
+| macOS (app bundle) | [AutoCommit_aarch64.app.tar.gz](https://github.com/Phosky71/AutoCommit-GitGenius/releases/download/v1.1.2/AutoCommit_aarch64.app.tar.gz) | 8.94 MB |
+| Linux (AppImage) | [AutoCommit_1.1.2_amd64.AppImage](https://github.com/Phosky71/AutoCommit-GitGenius/releases/download/v1.1.2/AutoCommit_1.1.2_amd64.AppImage) | 81.9 MB |
+| Linux (deb) | [AutoCommit_1.1.2_amd64.deb](https://github.com/Phosky71/AutoCommit-GitGenius/releases/download/v1.1.2/AutoCommit_1.1.2_amd64.deb) | 8.38 MB |
+| Linux (rpm) | [AutoCommit-1.1.2-1.x86_64.rpm](https://github.com/Phosky71/AutoCommit-GitGenius/releases/download/v1.1.2/AutoCommit-1.1.2-1.x86_64.rpm) | 8.38 MB |
 
 [→ All releases](https://github.com/Phosky71/AutoCommit-GitGenius/releases)
 
@@ -153,6 +154,21 @@ This means you can have one repository auto-committing every 15 minutes and anot
 ### Configurable LLM providers
 
 The application is provider-agnostic. You can point it at a local server running LM Studio or Ollama with no API key required, or configure it with a cloud provider of your choice. The base URL, model name, and API key are all user-configurable from the Settings panel.
+
+### Per-repository trigger modes
+
+Each repository decides when to trigger a commit check:
+
+- `interval` — time-based: commit when the configured interval has elapsed (classic behavior).
+- `ai` — AI smart trigger: the configured LLM analyzes the staged diff and decides whether the work is complete enough to be committed. To save tokens, a hash of the diff is kept so an unchanged diff is not re-evaluated.
+
+### Repository organization
+
+Repositories can be reordered by **drag & drop** or with ordering buttons, and **pinned** so they always stay at the top of the list.
+
+### Silent background push
+
+A Git token can be configured in Settings for repositories with push enabled. The token is injected into the remote URL during push, so pushing happens silently in the background without interactive credentials or a configured credential helper.
 
 ### Three commit generation modes
 
@@ -215,17 +231,18 @@ The desktop interface supports light and dark themes, with the current selection
 
 1. The background timer ticks every **60 seconds**.
 2. For each enabled repository, it checks whether the configured interval has elapsed since the last commit.
-3. If the interval has elapsed: run `git status --porcelain` to check for pending changes.
-4. If there are changes: run `git add .` to stage everything.
-5. Run `git diff --cached` to read the staged diff.
-6. Analyze the diff: count insertions, deletions, changed files, and estimate token usage.
-7. Based on the configured **Smart Mode**, decide whether to call the LLM.
-8. Call the LLM (or generate a heuristic message if the LLM is skipped or fails).
-9. Sanitize the LLM response: extract the first non-empty non-markdown line, strip quotes and backticks, remove conversational prefixes.
-10. Apply the commit prefix if one is configured.
-11. If **Human-in-the-Loop** is enabled: stop, return the pending approval to the frontend, bring the window to the foreground.
-12. If HITL is disabled: run `git commit -m "<message>"`.
-13. If push is enabled: run `git push <remote> <branch>`.
+3. If the repository's trigger mode is `ai` (smart trigger): stage the changes, hash the diff (skip if unchanged since the last check) and ask the LLM whether the work is ready to be committed; if not, skip this cycle.
+4. If the interval has elapsed: run `git status --porcelain` to check for pending changes.
+5. If there are changes: run `git add .` to stage everything.
+6. Run `git diff --cached` to read the staged diff.
+7. Analyze the diff: count insertions, deletions, changed files, and estimate token usage.
+8. Based on the configured **Smart Mode**, decide whether to call the LLM.
+9. Call the LLM (or generate a heuristic message if the LLM is skipped or fails).
+10. Sanitize the LLM response: extract the first non-empty non-markdown line, strip quotes and backticks, remove conversational prefixes.
+11. Apply the commit prefix if one is configured.
+12. If **Human-in-the-Loop** is enabled: stop, return the pending approval to the frontend, bring the window to the foreground.
+13. If HITL is disabled: run `git commit -m "<message>"`.
+14. If push is enabled: run `git push <remote> <branch>`, injecting the configured Git token into the remote URL.
 
 ### Fallback behavior
 
@@ -360,14 +377,14 @@ npx tauri build
 
 The installer is generated in `src-tauri/target/release/bundle/`.
 
-The repository includes a GitHub Actions workflow (`.github/workflows/release.yml`) that automatically builds for Windows, macOS, and Ubuntu when a tag matching `v*` is pushed:
+The repository includes a GitHub Actions workflow (`.github/workflows/release.yml`) that automatically builds for Windows, macOS, and Linux when a tag matching `v*` is pushed:
 
 ```bash
 git tag v1.0.8
 git push origin v1.0.8
 ```
 
-The current published release is **v1.0.7**, available for [download here](https://github.com/Phosky71/AutoCommit-GitGenius/releases/latest).
+The current published release is **v1.1.2**, available for [download here](https://github.com/Phosky71/AutoCommit-GitGenius/releases/latest).
 
 ---
 
@@ -393,11 +410,22 @@ The config file stores global settings, all repository entries, theme preference
 AutoCommit-GitGenius/
 ├── .github/
 │   └── workflows/
-│       └── release.yml          # Multi-platform build on v* tags
+│       └── release.yml          # Multi-platform build (win/mac/linux) on v* tags
+├── .gitea/
+│   └── workflows/
+│       └── runner-test.yml      # Gitea Actions runner smoke test
 ├── frontend/
-│   ├── js/main.js                   # All UI logic, Tauri IPC calls, modals, events
 │   ├── index.html               # App shell: sidebar + panels
+│   ├── js/
+│   │   ├── api.js               # Tauri IPC wrapper
+│   │   ├── dom.js               # DOM helpers
+│   │   ├── main.js              # App bootstrap and global events
+│   │   ├── modals.js            # Repo editor, dry run, HITL approval modals
+│   │   ├── repos.js             # Repositories panel (drag & drop, pinning, ordering)
+│   │   ├── settings.js          # Settings panel
+│   │   └── history.js           # Commit history panel
 │   └── style.css                # Design system, dark/light themes, CSS variables
+├── docs/                        # Project documentation (architecture, development, state)
 ├── src-tauri/
 │   ├── src/
 │   │   ├── main.rs              # App entry point, Tauri builder, command registration
@@ -423,14 +451,9 @@ This project is actively developed. The following issues are currently known and
 
 | Status | Issue |
 |---|---|
-| 🔧 In progress | Timer accuracy — current timing behavior is inconsistent and needs correction |
-| 🔧 In progress | Token rate limiting — the app does not yet handle provider rate limits gracefully |
-| 🔧 In progress | Commit history — some history entries display incorrect or incomplete information |
-| 🔧 In progress | API key persistence — the API key is cleared when saving settings from the UI |
+| 🔧 In progress | Async Git execution — `std::process::Command` calls in `git.rs` should be migrated to `tokio::process::Command` so long operations (e.g. `git push`) don't block the UI |
 
-These are real issues in the current version. If any of them affect your workflow, contributions are welcome.
-
-> The next immediate priorities are fixing the API key persistence bug and improving timer reliability.
+> Previously known issues (API key persistence, timer logic, commit history accuracy) were fixed across the v1.1.x releases.
 
 ---
 
@@ -496,16 +519,17 @@ La aplicación soporta **múltiples repositorios simultáneamente**, cada uno co
 
 ## Descarga
 
-La última versión es **v1.0.7**, disponible para Windows y macOS:
+La última versión es **v1.1.2**, disponible para Windows, macOS y Linux:
 
 | Plataforma | Archivo | Tamaño |
 |---|---|---|
-| macOS (Apple Silicon) | [AutoCommit_1.0.6_aarch64.dmg](https://github.com/Phosky71/AutoCommit-GitGenius/releases/download/v1.0.7/AutoCommit_1.0.6_aarch64.dmg) | 8.33 MB |
-| macOS (app bundle) | [AutoCommit_aarch64.app.tar.gz](https://github.com/Phosky71/AutoCommit-GitGenius/releases/download/v1.0.7/AutoCommit_aarch64.app.tar.gz) | 8.25 MB |
-| Windows (instalador) | [AutoCommit_1.0.6_x64-setup.exe](https://github.com/Phosky71/AutoCommit-GitGenius/releases/download/v1.0.7/AutoCommit_1.0.6_x64-setup.exe) | 5.09 MB |
-| Windows (MSI) | [AutoCommit_1.0.6_x64_en-US.msi](https://github.com/Phosky71/AutoCommit-GitGenius/releases/download/v1.0.7/AutoCommit_1.0.6_x64_en-US.msi) | 7.74 MB |
-
-> **Nota:** El tag del release es `v1.0.7` pero los nombres de los binarios muestran `1.0.6` porque la versión en `tauri.conf.json` no se actualizó antes de compilar. Esto se corregirá en el próximo release.
+| Windows (instalador) | [AutoCommit_1.1.2_x64-setup.exe](https://github.com/Phosky71/AutoCommit-GitGenius/releases/download/v1.1.2/AutoCommit_1.1.2_x64-setup.exe) | 5.10 MB |
+| Windows (MSI) | [AutoCommit_1.1.2_x64_en-US.msi](https://github.com/Phosky71/AutoCommit-GitGenius/releases/download/v1.1.2/AutoCommit_1.1.2_x64_en-US.msi) | 7.76 MB |
+| macOS (Apple Silicon) | [AutoCommit_1.1.2_aarch64.dmg](https://github.com/Phosky71/AutoCommit-GitGenius/releases/download/v1.1.2/AutoCommit_1.1.2_aarch64.dmg) | 9.95 MB |
+| macOS (app bundle) | [AutoCommit_aarch64.app.tar.gz](https://github.com/Phosky71/AutoCommit-GitGenius/releases/download/v1.1.2/AutoCommit_aarch64.app.tar.gz) | 8.94 MB |
+| Linux (AppImage) | [AutoCommit_1.1.2_amd64.AppImage](https://github.com/Phosky71/AutoCommit-GitGenius/releases/download/v1.1.2/AutoCommit_1.1.2_amd64.AppImage) | 81.9 MB |
+| Linux (deb) | [AutoCommit_1.1.2_amd64.deb](https://github.com/Phosky71/AutoCommit-GitGenius/releases/download/v1.1.2/AutoCommit_1.1.2_amd64.deb) | 8.38 MB |
+| Linux (rpm) | [AutoCommit-1.1.2-1.x86_64.rpm](https://github.com/Phosky71/AutoCommit-GitGenius/releases/download/v1.1.2/AutoCommit-1.1.2-1.x86_64.rpm) | 8.38 MB |
 
 [→ Todos los releases](https://github.com/Phosky71/AutoCommit-GitGenius/releases)
 
@@ -562,6 +586,21 @@ Esto permite, por ejemplo, tener un repositorio haciendo auto-commit cada 15 min
 
 La aplicación es agnóstica al proveedor. Se puede apuntar a un servidor local con LM Studio u Ollama sin necesitar API key, o configurar un proveedor cloud. La base URL, el nombre del modelo y la API key son configurables desde el panel de Settings.
 
+### Modos de disparo por repositorio
+
+Cada repositorio decide cuándo se comprueba un commit:
+
+- `interval` — por tiempo: se commitea cuando transcurre el intervalo configurado (comportamiento clásico).
+- `ai` — smart trigger con IA: el LLM configurado analiza el diff y decide si el trabajo está lo bastante completo para commitear. Para ahorrar tokens se guarda un hash del diff, de modo que un diff sin cambios no se reevalúa.
+
+### Organización de repositorios
+
+Los repositorios se pueden reordenar con **drag & drop** o con botones de orden, y **fijar** (pin) para que queden siempre arriba de la lista.
+
+### Push silencioso en background
+
+Se puede configurar un token de Git en Settings para los repositorios con push habilitado. El token se inyecta en la URL del remote durante el push, de forma que el push ocurre silenciosamente sin credenciales interactivas ni credential helper configurado.
+
 ### Tres modos de generación
 
 - `always` — siempre llama al LLM para generar el mensaje.
@@ -611,17 +650,18 @@ El historial se puede filtrar por repositorio y tipo, y exportar como **CSV** o 
 
 1. El timer de background hace un tick cada **60 segundos**.
 2. Para cada repositorio habilitado, comprueba si ha pasado el intervalo configurado desde el último commit.
-3. Si ha pasado: ejecuta `git status --porcelain` para comprobar cambios pendientes.
-4. Si hay cambios: ejecuta `git add .` para hacer stage de todo.
-5. Ejecuta `git diff --cached` para leer el diff.
-6. Analiza el diff: inserciones, borrados, archivos cambiados y estimación de tokens.
-7. Según el **Smart Mode** configurado, decide si llamar al LLM.
-8. Llama al LLM o genera un mensaje heurístico si el LLM no se usa o falla.
-9. Sanea la respuesta: extrae la primera línea válida, elimina markdown, comillas, backticks y prefijos conversacionales.
-10. Aplica el prefijo de commit si está configurado.
-11. Si **Human-in-the-Loop** está activo: detiene el flujo, devuelve la aprobación pendiente al frontend y trae la ventana al primer plano.
-12. Si HITL está desactivado: ejecuta `git commit -m "<mensaje>"`.
-13. Si el push está habilitado: ejecuta `git push <remote> <branch>`.
+3. Si el trigger mode del repositorio es `ai` (smart trigger): hace stage, calcula el hash del diff (se salta si no ha cambiado desde la última comprobación) y pregunta al LLM si el trabajo está listo para commitear; si no, se salta ese ciclo.
+4. Si ha pasado: ejecuta `git status --porcelain` para comprobar cambios pendientes.
+5. Si hay cambios: ejecuta `git add .` para hacer stage de todo.
+6. Ejecuta `git diff --cached` para leer el diff.
+7. Analiza el diff: inserciones, borrados, archivos cambiados y estimación de tokens.
+8. Según el **Smart Mode** configurado, decide si llamar al LLM.
+9. Llama al LLM o genera un mensaje heurístico si el LLM no se usa o falla.
+10. Sanea la respuesta: extrae la primera línea válida, elimina markdown, comillas, backticks y prefijos conversacionales.
+11. Aplica el prefijo de commit si está configurado.
+12. Si **Human-in-the-Loop** está activo: detiene el flujo, devuelve la aprobación pendiente al frontend y trae la ventana al primer plano.
+13. Si HITL está desactivado: ejecuta `git commit -m "<mensaje>"`.
+14. Si el push está habilitado: ejecuta `git push <remote> <branch>`, inyectando el token de Git configurado en la URL del remote.
 
 ### Fallback
 
@@ -747,14 +787,14 @@ npx tauri build
 
 El instalador se genera en `src-tauri/target/release/bundle/`.
 
-El repositorio incluye un workflow de GitHub Actions (`.github/workflows/release.yml`) que compila automáticamente para Windows, macOS y Ubuntu cuando se sube un tag con formato `v*`:
+El repositorio incluye un workflow de GitHub Actions (`.github/workflows/release.yml`) que compila automáticamente para Windows, macOS y Linux cuando se sube un tag con formato `v*`:
 
 ```bash
 git tag v1.0.8
 git push origin v1.0.8
 ```
 
-El release publicado actualmente es **v1.0.7**, disponible para [descarga aquí](https://github.com/Phosky71/AutoCommit-GitGenius/releases/latest).
+El release publicado actualmente es **v1.1.2**, disponible para [descarga aquí](https://github.com/Phosky71/AutoCommit-GitGenius/releases/latest).
 
 ---
 
@@ -780,11 +820,22 @@ El archivo almacena ajustes globales, todos los repositorios configurados, prefe
 AutoCommit-GitGenius/
 ├── .github/
 │   └── workflows/
-│       └── release.yml          # Build multiplataforma en tags v*
+│       └── release.yml          # Build multiplataforma (win/mac/linux) en tags v*
+├── .gitea/
+│   └── workflows/
+│       └── runner-test.yml      # Smoke test del runner de Gitea Actions
 ├── frontend/
-│   ├── js/main.js                   # Lógica completa de UI, llamadas IPC, modales, eventos
 │   ├── index.html               # Shell de la app: sidebar + paneles
+│   ├── js/
+│   │   ├── api.js               # Wrapper de llamadas IPC
+│   │   ├── dom.js               # Helpers de DOM
+│   │   ├── main.js              # Arranque y eventos globales
+│   │   ├── modals.js            # Modales: edición de repo, dry run, aprobación HITL
+│   │   ├── repos.js             # Panel de repositorios (drag & drop, pinning, orden)
+│   │   ├── settings.js          # Panel de settings
+│   │   └── history.js           # Panel de historial
 │   └── style.css                # Sistema de diseño, temas dark/light, variables CSS
+├── docs/                        # Documentación del proyecto (arquitectura, desarrollo, estado)
 ├── src-tauri/
 │   ├── src/
 │   │   ├── main.rs              # Punto de entrada, builder de Tauri, registro de comandos
@@ -810,14 +861,9 @@ Este proyecto está en desarrollo activo. Los siguientes problemas son conocidos
 
 | Estado | Problema |
 |---|---|
-| 🔧 En progreso | Precisión del timer — el comportamiento actual es inconsistente y necesita corrección |
-| 🔧 En progreso | Rate limiting — la app no maneja aún de forma robusta los límites de cuota de los proveedores |
-| 🔧 En progreso | Historial de commits — algunas entradas muestran información incorrecta o incompleta |
-| 🔧 En progreso | Persistencia de la API key — la clave se borra al guardar cambios en Settings |
+| 🔧 En progreso | Ejecución de Git asíncrona — migrar las llamadas con `std::process::Command` en `git.rs` a `tokio::process::Command` para que las operaciones largas (p. ej. `git push`) no bloqueen la UI |
 
-Estos son problemas reales en la versión actual. Si alguno afecta a tu flujo de trabajo, las contribuciones son bienvenidas.
-
-> Las próximas prioridades inmediatas son corregir el bug de la API key y mejorar la fiabilidad del timer.
+> Problemas anteriormente conocidos (persistencia de la API key, lógica del timer, exactitud del historial) quedaron corregidos en las versiones v1.1.x.
 
 ---
 

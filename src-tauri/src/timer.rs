@@ -131,7 +131,6 @@ pub async fn timer_tick<R: tauri::Runtime>(
         }
 
         let path = repo.path.clone();
-        let trigger_mode = repo.trigger_mode.clone();
 
         // FIX AUD-008: exclusión mutua por repo (timer vs commit manual).
         // Se sostiene durante toda la iteración (evaluación ai + commit)
@@ -142,6 +141,27 @@ pub async fn timer_tick<R: tauri::Runtime>(
             Ok(g) => g,
             Err(_) => continue,
         };
+
+        // FIX (defecto detectado al validar el Sprint 1): `repos` es un
+        // snapshot del inicio del tick y puede estar obsoleto (p. ej. un
+        // commit manual posterior). Releemos el repo del config DESPUÉS
+        // de adquirir el slot: cooldown, last_commit_time y el flag de
+        // aprobación pendiente son frescos. Sin esto, el cooldown del
+        // timer no era efectivo (usaba un last_commit_time rancio).
+        let fresh_repo = {
+            let Ok(c) = config_arc.lock() else {
+                continue;
+            };
+            match c.repos.iter().find(|r| r.path == path) {
+                Some(r) => r.clone(),
+                None => continue,
+            }
+        };
+        if fresh_repo.pending_approval {
+            continue;
+        }
+        let trigger_mode = fresh_repo.trigger_mode.clone();
+        let safe_last_commit = sanitize_timestamp(fresh_repo.last_commit_time);
 
         // --- NUEVO: AI SMART TRIGGER LOGIC ---
         if trigger_mode == "ai" {
@@ -192,7 +212,7 @@ pub async fn timer_tick<R: tauri::Runtime>(
 
                 // AHORRO DE TOKENS: diff idéntico a la última decisión
                 // negativa → saltamos (ver persistencia más abajo)
-                if current_hash == repo.last_checked_diff_hash {
+                if current_hash == fresh_repo.last_checked_diff_hash {
                     break 'ai_eval Ok(false);
                 }
 
@@ -242,11 +262,11 @@ pub async fn timer_tick<R: tauri::Runtime>(
         }
         // --- FIN AI SMART TRIGGER ---
 
-        let push_enabled = repo.push_enabled;
-        let push_remote = repo.push_remote.clone();
-        let push_branch = repo.push_branch.clone();
-        let commit_prefix = repo.commit_prefix.clone();
-        let cooldown = repo.cooldown_minutes;
+        let push_enabled = fresh_repo.push_enabled;
+        let push_remote = fresh_repo.push_remote.clone();
+        let push_branch = fresh_repo.push_branch.clone();
+        let commit_prefix = fresh_repo.commit_prefix.clone();
+        let cooldown = fresh_repo.cooldown_minutes;
 
         match run_commit_internal(
             &path,

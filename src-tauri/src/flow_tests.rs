@@ -1,8 +1,8 @@
-//! Tests de integraciÃ³n de los flujos del Sprint 1 (AUD-009, AUD-008, AUD-015, AUD-005).
+//! Tests de integración de los flujos del Sprint 1 (AUD-009, AUD-008, AUD-015, AUD-005).
 //!
 //! Estos tests ejercitan los comandos reales (`run_commit`, `confirm_commit`,
 //! `cancel_pending`) y el tick real del timer (`timer_tick`) contra repositorios
-//! Git temporales. La configuraciÃ³n se persiste en un directorio temporal
+//! Git temporales. La configuración se persiste en un directorio temporal
 //! (override de `get_config_path`), por lo que **nunca** se toca el
 //! `config.json` real del usuario.
 
@@ -24,8 +24,8 @@ use crate::timer::{should_process_repo, tick_params_from_config, timer_tick, Tic
 
 // ---------- Utilidades ----------
 
-/// Serializa los tests que usan el override global de ruta de configuraciÃ³n.
-/// Mutex async: los guards se mantienen a travÃ©s de awaits sin bloquear el
+/// Serializa los tests que usan el override global de ruta de configuración.
+/// Mutex async: los guards se mantienen a través de awaits sin bloquear el
 /// runtime (y sin disparar el lint `await_holding_lock` de clippy).
 static TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
@@ -33,7 +33,7 @@ async fn test_lock() -> tokio::sync::MutexGuard<'static, ()> {
     TEST_LOCK.lock().await
 }
 
-/// Directorio temporal con limpieza automÃ¡tica.
+/// Directorio temporal con limpieza automática.
 struct TempDir(PathBuf);
 
 impl TempDir {
@@ -74,7 +74,7 @@ fn git_ok(dir: &Path, args: &[&str]) -> String {
     let out = git(dir, args);
     assert!(
         out.status.success(),
-        "git {:?} fallÃ³: {}",
+        "git {:?} falló: {}",
         args,
         String::from_utf8_lossy(&out.stderr)
     );
@@ -88,7 +88,7 @@ fn init_repo(dir: &Path) {
     git_ok(dir, &["config", "user.email", "flow-tests@example.com"]);
     git_ok(dir, &["config", "user.name", "AutoCommit Flow Tests"]);
     git_ok(dir, &["config", "commit.gpgsign", "false"]);
-    // Determinismo de finales de lÃ­nea en Windows (afecta al recuento de lÃ­neas)
+    // Determinismo de finales de línea en Windows (afecta al recuento de líneas)
     git_ok(dir, &["config", "core.autocrlf", "false"]);
     fs::write(dir.join("README.md"), "initial\n").unwrap();
     git_ok(dir, &["add", "-A"]);
@@ -156,7 +156,7 @@ fn repo_entry(path: &str, interval: u64, cooldown: u64) -> RepoEntry {
 }
 
 /// Fixture con una app simulada (sin ventana), un repositorio temporal y la
-/// configuraciÃ³n persistida en un directorio temporal.
+/// configuración persistida en un directorio temporal.
 fn fixture(tag: &str, hitl: bool, cooldown: u64, interval: u64) -> Fixture {
     let tmp = TempDir::new(tag);
     let repo = tmp.path().join("repo");
@@ -171,7 +171,7 @@ fn fixture(tag: &str, hitl: bool, cooldown: u64, interval: u64) -> Fixture {
         let state = app.state::<AppState>();
         let mut c = state.config.lock().unwrap();
         c.human_in_the_loop = hitl;
-        c.smart_mode = SmartMode::Never; // sin LLM â†’ mensaje de fallback determinista
+        c.smart_mode = SmartMode::Never; // sin LLM: mensaje de fallback determinista
         c.provider = LlmProvider::LmStudio;
         c.push_enabled = false;
         c.cooldown_minutes = cooldown;
@@ -183,7 +183,7 @@ fn fixture(tag: &str, hitl: bool, cooldown: u64, interval: u64) -> Fixture {
     Fixture { tmp, repo, app }
 }
 
-/// Ejecuta un tick del timer con el estado actual de la configuraciÃ³n.
+/// Ejecuta un tick del timer con el estado actual de la configuración.
 async fn run_tick(fx: &Fixture) -> Vec<crate::config::CommitResult> {
     let state = fx.state();
     let config_arc = state.config.clone();
@@ -198,7 +198,7 @@ async fn run_tick(fx: &Fixture) -> Vec<crate::config::CommitResult> {
     .await
 }
 
-// ---------- 1. Ciclo HITL: una sola aprobaciÃ³n, descarte y confirmaciÃ³n ----------
+// ---------- 1. Ciclo HITL: una sola aprobación, descarte y confirmación ----------
 
 #[tokio::test]
 async fn hitl_el_timer_emite_una_unica_aprobacion_y_bloquea_hasta_resolverla() {
@@ -227,7 +227,7 @@ async fn hitl_el_timer_emite_una_unica_aprobacion_y_bloquea_hasta_resolverla() {
         "el diff queda staged para poder confirmar"
     );
 
-    // El timer marca la aprobaciÃ³n como pendiente
+    // El timer marca la aprobación como pendiente
     {
         let state = fx.state();
         let c = state.config.lock().unwrap();
@@ -237,11 +237,11 @@ async fn hitl_el_timer_emite_una_unica_aprobacion_y_bloquea_hasta_resolverla() {
         );
     }
 
-    // --- Tick 2: el gate impide una SEGUNDA aprobaciÃ³n (ni otra llamada al LLM) ---
+    // --- Tick 2: el gate impide una SEGUNDA aprobación (ni otra llamada al LLM) ---
     let resultados2 = run_tick(&fx).await;
     assert!(
         resultados2.is_empty(),
-        "con una aprobaciÃ³n pendiente no debe emitirse otra (ni volver a llamar al LLM)"
+        "con una aprobación pendiente no debe emitirse otra (ni volver a llamar al LLM)"
     );
     assert_eq!(commit_count(&repo), 1, "tampoco debe haber commits");
 
@@ -276,7 +276,7 @@ async fn hitl_el_timer_emite_una_unica_aprobacion_y_bloquea_hasta_resolverla() {
         );
     }
 
-    // --- Tick 3: tras el descarte se puede emitir una nueva aprobaciÃ³n ---
+    // --- Tick 3: tras el descarte se puede emitir una nueva aprobación ---
     // (el modo ai requiere LLM para decidir; el timer vuelve a modo intervalo)
     {
         let state = fx.state();
@@ -291,7 +291,7 @@ async fn hitl_el_timer_emite_una_unica_aprobacion_y_bloquea_hasta_resolverla() {
     );
     assert!(resultados3[0].pending_approval.is_some());
 
-    // --- ConfirmaciÃ³n: limpia el flag, crea el commit y registra el historial ---
+    // --- Confirmación: limpia el flag, crea el commit y registra el historial ---
     let confirmado = confirm_commit(
         repo_path.clone(),
         "chore: test de flujo".into(),
@@ -324,7 +324,7 @@ async fn hitl_el_timer_emite_una_unica_aprobacion_y_bloquea_hasta_resolverla() {
         );
         assert!(
             !should_process_repo(&c.repos[0], 0),
-            "no debe emitirse otra aprobaciÃ³n dentro del intervalo"
+            "no debe emitirse otra aprobación dentro del intervalo"
         );
     }
 
@@ -340,7 +340,7 @@ async fn hitl_el_descarte_deja_el_repo_listo_para_la_siguiente_operacion() {
 
     fs::write(repo.join("archivo.txt"), "linea1\n").unwrap();
 
-    // AprobaciÃ³n manual (equivalente a la del timer)
+    // Aprobación manual (equivalente a la del timer)
     let resultado = run_commit(repo_path.clone(), fx.state())
         .await
         .expect("run_commit");
@@ -362,19 +362,19 @@ async fn hitl_el_descarte_deja_el_repo_listo_para_la_siguiente_operacion() {
         assert!(should_process_repo(&c.repos[0], 999));
     }
 
-    // Nueva operaciÃ³n: vuelve a generar la aprobaciÃ³n
+    // Nueva operación: vuelve a generar la aprobación
     let resultado2 = run_commit(repo_path.clone(), fx.state())
         .await
         .expect("run_commit");
     assert!(
         resultado2.pending_approval.is_some(),
-        "tras descartar debe poder emitirse otra aprobaciÃ³n"
+        "tras descartar debe poder emitirse otra aprobación"
     );
 
     clear_config_path_override();
 }
 
-// ---------- 2. Concurrencia timer vs ejecuciÃ³n manual ----------
+// ---------- 2. Concurrencia timer vs ejecución manual ----------
 
 #[tokio::test]
 async fn el_timer_y_la_ejecucion_manual_no_producen_commits_duplicados() {
@@ -424,7 +424,7 @@ async fn el_timer_y_la_ejecucion_manual_no_producen_commits_duplicados() {
         "exactamente UN commit nuevo (1 inicial + 1), sin duplicados"
     );
 
-    // Sin bloqueo permanente: la siguiente operaciÃ³n termina con normalidad
+    // Sin bloqueo permanente: la siguiente operación termina con normalidad
     fs::write(repo.join("otro.txt"), "x\n").unwrap();
     let r = tokio::time::timeout(
         Duration::from_secs(30),
@@ -460,21 +460,21 @@ async fn el_commit_manual_espera_al_slot_del_repo_y_no_produce_efectos() {
     let polled = fut.as_mut().poll(&mut cx);
     assert!(
         polled.is_pending(),
-        "run_commit debe esperar al slot del repo (exclusiÃ³n mutua)"
+        "run_commit debe esperar al slot del repo (exclusión mutua)"
     );
     assert_eq!(
         commit_count(&repo),
         1,
-        "sin efectos mientras estÃ¡ bloqueado"
+        "sin efectos mientras está bloqueado"
     );
     assert!(
         staged_files(&repo).is_empty(),
-        "ni siquiera debe stagear nada mientras estÃ¡ bloqueado"
+        "ni siquiera debe stagear nada mientras está bloqueado"
     );
     drop(fut);
     drop(guard);
 
-    // Al liberar el slot, la operaciÃ³n se completa (no hay bloqueo permanente)
+    // Al liberar el slot, la operación se completa (no hay bloqueo permanente)
     let r = tokio::time::timeout(
         Duration::from_secs(30),
         run_commit(repo_path.clone(), state.clone()),
@@ -539,7 +539,7 @@ async fn el_cooldown_bloquea_dentro_de_la_ventana_y_permite_el_commit_al_vencer(
     fs::write(repo.join("cambio.txt"), "hola\n").unwrap();
     let state = fx.state();
 
-    // Dentro de la ventana de cooldown (Ãºltimo commit hace 30 s, cooldown 1 min):
+    // Dentro de la ventana de cooldown (último commit hace 30 s, cooldown 1 min):
     // el pipeline devuelve un resultado "Cooldown active" y NO commitea
     {
         let mut c = state.config.lock().unwrap();
@@ -574,7 +574,71 @@ async fn el_cooldown_bloquea_dentro_de_la_ventana_y_permite_el_commit_al_vencer(
     clear_config_path_override();
 }
 
-// ---------- 3. EstadÃ­sticas reales en el historial ----------
+#[tokio::test]
+async fn el_timer_relee_el_cooldown_fresco_tras_adquirir_el_slot() {
+    // Regresión: el snapshot de repos del inicio del tick puede quedar
+    // obsoleto si otro flujo (p. ej. un commit manual) actualiza el repo
+    // mientras el tick espera al slot. El timer debe releer el repo del config
+    // DESPUÉS de adquirir el slot para que el cooldown siga siendo efectivo.
+    let _lock = test_lock().await;
+    // intervalo 0 (el gate de intervalo siempre pasa) y cooldown 5 min: así el
+    // bloqueo observable es el del COOLDOWN, no el del intervalo
+    let fx = fixture("cooldown-timer", false, 5, 0);
+    let repo = fx.repo.clone();
+    let repo_path = fx.repo_path();
+
+    fs::write(repo.join("cambio.txt"), "hola\n").unwrap();
+
+    let state = fx.state();
+    let config_arc = state.config.clone();
+    let in_flight_arc = state.in_flight.clone();
+
+    // Snapshot del inicio del tick: el repo todavía sin commits
+    let mut params = tick_params_from_config(&config_arc).expect("params del tick");
+    params.repos[0].last_commit_time = 0;
+
+    // Otra operación (commit manual) ocupa el slot del repo: el tick queda esperando
+    let guard = crate::config::acquire_repo_slot_from_map(&in_flight_arc, &repo_path)
+        .await
+        .expect("slot del repo");
+
+    let (resultados, ()) = tokio::join!(
+        async {
+            timer_tick(
+                &fx.app.handle().clone(),
+                &config_arc,
+                &in_flight_arc,
+                params,
+            )
+            .await
+        },
+        async {
+            // Simula el commit manual concurrente: actualiza last_commit_time
+            {
+                let mut c = config_arc.lock().unwrap();
+                c.repos[0].last_commit_time = crate::config::now_unix();
+            }
+            // Libera el slot: el tick continúa (con su snapshot obsoleto)
+            drop(guard);
+        }
+    );
+
+    assert_eq!(resultados.len(), 1, "el tick debe procesar el repo");
+    assert!(
+        resultados[0].message.starts_with("Cooldown"),
+        "el timer debe releer el cooldown fresco y bloquear: {}",
+        resultados[0].message
+    );
+    assert_eq!(
+        commit_count(&repo),
+        1,
+        "no debe commitear dentro de la ventana de cooldown"
+    );
+
+    clear_config_path_override();
+}
+
+// ---------- 3. Estadísticas reales en el historial ----------
 
 #[tokio::test]
 async fn confirm_commit_registra_las_estadisticas_reales_del_diff() {
@@ -590,7 +654,7 @@ async fn confirm_commit_registra_las_estadisticas_reales_del_diff() {
     fs::write(repo.join("mover.txt"), "contenido\n").unwrap();
     git_ok(&repo, &["add", "-A"]);
 
-    // EstadÃ­sticas reales que git reporta para el diff staged
+    // Estadísticas reales que git reporta para el diff staged
     let numstat = git_ok(&repo, &["diff", "--cached", "--numstat"]);
     let esperado = crate::commands::parse_numstat(&numstat);
     assert!(
@@ -604,7 +668,7 @@ async fn confirm_commit_registra_las_estadisticas_reales_del_diff() {
         esperado
     );
 
-    // AprobaciÃ³n + confirmaciÃ³n
+    // Aprobación + confirmación
     let _ = run_commit(repo_path.clone(), fx.state())
         .await
         .expect("run_commit");
@@ -703,7 +767,7 @@ async fn un_tag_duplicado_no_aborta_el_commit_el_push_ni_el_historial() {
         c.human_in_the_loop = true;
         c.smart_mode = SmartMode::Never;
         c.push_enabled = true;
-        // Token no vacÃ­o (lo exige el comando) pero el remoto es local: no se usa
+        // Token no vacío (lo exige el comando) pero el remoto es local: no se usa
         c.git_token = "test-token".to_string();
         let mut entrada = repo_entry(&repo.to_string_lossy(), 30, 0);
         entrada.push_enabled = true;
@@ -743,7 +807,7 @@ async fn un_tag_duplicado_no_aborta_el_commit_el_push_ni_el_historial() {
         "el tag debe haber llegado al remoto local"
     );
 
-    // --- Segundo commit con el MISMO tag: falla el tag, el flujo continÃºa ---
+    // --- Segundo commit con el MISMO tag: falla el tag, el flujo continúa ---
     fs::write(repo.join("b.txt"), "dos\n").unwrap();
     let _ = run_commit(repo_path.clone(), app.state::<AppState>())
         .await
@@ -770,7 +834,7 @@ async fn un_tag_duplicado_no_aborta_el_commit_el_push_ni_el_historial() {
     );
     assert_eq!(commit_count(&repo), 3, "1 inicial + 2 commits");
 
-    // El push de la rama se verificÃ³ contra el remoto local real
+    // El push de la rama se verificó contra el remoto local real
     let remoto_subject = git_ok(&remoto, &["log", "-1", "--pretty=%s", "main"])
         .trim()
         .to_string();

@@ -180,18 +180,28 @@ pub async fn confirm_commit(
         return Err(format!("Git commit failed: {}", commit_status));
     }
 
-    // Tag
+    // Tag — FIX AUD-005: best-effort. El commit YA existe; un tag inválido o
+    // duplicado ("already exists") no debe abortar el push ni el historial.
+    // Se consigue la razón (stderr) y se añade un aviso al final del mensaje.
+    let mut tag_created = false;
+    let mut final_message = message.clone();
     if let Some(t) = &tag {
-        let tag_status = git_command(&path)
-            .args(["tag", t])
-            .status()
-            .map_err(|e| format!("Git tag error: {}", e))?;
-        if !tag_status.success() {
-            return Err(format!("Git tag failed: {}", tag_status));
+        match git_command(&path).args(["tag", t]).output() {
+            Ok(out) if out.status.success() => tag_created = true,
+            Ok(out) => {
+                let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                let reason = if stderr.is_empty() {
+                    format!("git tag failed (exit code {:?})", out.status.code())
+                } else {
+                    stderr
+                };
+                final_message = format!("{} (⚠️ Tag not created: {})", final_message, reason);
+            }
+            Err(e) => {
+                final_message = format!("{} (⚠️ Tag not created: {})", final_message, e);
+            }
         }
     }
-
-    let mut final_message = message.clone();
 
     // Push (Con el Token obligatorio inyectado)
     if push_enabled {
@@ -227,18 +237,22 @@ pub async fn confirm_commit(
                 "{} (⚠️ Push failed: Check Token permissions)",
                 final_message
             );
-        } else if let Some(t) = &tag {
-            // Hacemos el push del tag
-            let mut tag_args = push_args.clone();
-            tag_args.push(t.clone());
+        } else if tag_created {
+            // FIX AUD-005: solo se intenta el push del tag si su creación
+            // funcionó (la rama ya se pudo empujar)
+            if let Some(t) = &tag {
+                // Hacemos el push del tag
+                let mut tag_args = push_args.clone();
+                tag_args.push(t.clone());
 
-            let push_tag_status = git_command(&path)
-                .args(&tag_args)
-                .status()
-                .map_err(|e| format!("Git push tag error: {}", e))?;
+                let push_tag_status = git_command(&path)
+                    .args(&tag_args)
+                    .status()
+                    .map_err(|e| format!("Git push tag error: {}", e))?;
 
-            if !push_tag_status.success() {
-                final_message = format!("{} (⚠️ Tag push failed)", final_message);
+                if !push_tag_status.success() {
+                    final_message = format!("{} (⚠️ Tag push failed)", final_message);
+                }
             }
         }
     }

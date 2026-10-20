@@ -17,7 +17,9 @@ use std::time::Duration;
 use tauri::Manager;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-use crate::commands::{cancel_pending, confirm_commit, run_commit, save_settings};
+use crate::commands::{
+    cancel_pending, confirm_commit, export_history_csv, run_commit, save_settings,
+};
 use crate::config::{
     clear_config_path_override, set_config_path_override, set_pending_approval, AppState,
     CommitHistoryEntry, LlmProvider, RepoEntry, SmartMode,
@@ -1832,6 +1834,72 @@ async fn los_nombres_de_ref_invalidos_no_llegan_a_git() {
         git_ok(&remoto, &["log", "-1", "--pretty=%s", "main"]).trim(),
         "feat: cambio tres",
         "la rama main se empuja al remoto local"
+    );
+
+    clear_config_path_override();
+}
+
+// ---------- 10. AUD-019: export CSV seguro ----------
+
+#[tokio::test]
+async fn la_exportacion_csv_cita_todo_y_neutraliza_formulas() {
+    let _lock = test_lock().await;
+    let fx = fixture("aud019", false, 0, 30);
+    let state = fx.state();
+
+    // Entradas de historial sintéticas: path con coma, mensaje con fórmula,
+    // comillas y salto de línea.
+    {
+        let mut c = state.config.lock().unwrap();
+        c.commit_history.push(CommitHistoryEntry {
+            timestamp: 1_700_000_000,
+            repo_path: "C:/mi,repo".into(),
+            message: "=cmd|'/c calc'!A0".into(),
+            used_llm: false,
+            files_changed: 2,
+            insertions: 10,
+            deletions: 3,
+            estimated_tokens: 104,
+        });
+        c.commit_history.push(CommitHistoryEntry {
+            timestamp: 1_700_000_001,
+            repo_path: "C:/otro".into(),
+            message: "hola \"mundo\"\nlinea dos -ok".into(),
+            used_llm: true,
+            files_changed: 1,
+            insertions: 5,
+            deletions: 1,
+            estimated_tokens: 48,
+        });
+    }
+
+    let csv = export_history_csv(state.clone())
+        .await
+        .expect("export_history_csv");
+
+    assert!(
+        csv.starts_with(
+            "timestamp,repo,message,used_llm,files_changed,insertions,deletions,est_tokens\n"
+        ),
+        "cabecera intacta: {:?}",
+        csv
+    );
+
+    // (a) Path con coma intacto (antes se cambiaba por ';') y fórmula neutralizada
+    assert!(
+        csv.contains("1700000000,\"C:/mi,repo\",\"'=cmd|'/c calc'!A0\",false,2,10,3,104\n"),
+        "fila con coma y fórmula esperada en: {:?}",
+        csv
+    );
+
+    // (b) Comillas dobladas y salto de línea preservado DENTRO de las comillas
+    // (antes el salto se sustituía por espacio y las comillas rompían la fila)
+    assert!(
+        csv.contains(
+            "1700000001,\"C:/otro\",\"hola \"\"mundo\"\"\nlinea dos -ok\",true,1,5,1,48\n",
+        ),
+        "fila con comillas y salto de línea esperada en: {:?}",
+        csv
     );
 
     clear_config_path_override();

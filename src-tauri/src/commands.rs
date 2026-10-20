@@ -559,11 +559,14 @@ pub async fn export_history_csv(state: State<'_, AppState>) -> Result<String> {
     let mut csv = "timestamp,repo,message,used_llm,files_changed,insertions,deletions,est_tokens\n"
         .to_string();
     for e in &c.commit_history {
+        // FIX AUD-019: todas las celdas de texto con citado completo
+        // (comillas dobladas, saltos de línea preservados) y neutralización
+        // de prefijos de fórmula; los campos numéricos/bool van sin citar.
         csv.push_str(&format!(
-            "{},{},\"{}\",{},{},{},{},{}\n",
+            "{},{},{},{},{},{},{},{}\n",
             e.timestamp,
-            e.repo_path.replace(',', ";"),
-            e.message.replace('"', "\"\"").replace('\n', " "),
+            csv_cell(&e.repo_path),
+            csv_cell(&e.message),
             e.used_llm,
             e.files_changed,
             e.insertions,
@@ -777,5 +780,66 @@ mod tests {
     #[test]
     fn empty_output_returns_zeros() {
         assert_eq!(parse_numstat(""), (0, 0, 0));
+    }
+}
+
+// FIX AUD-019: celda CSV segura para export_history_csv.
+/// - TODA celda de texto va entre comillas (RFC 4180): las comas y los saltos
+///   de línea se conservan intactos dentro de las comillas (antes las comas
+///   del repo_path se sustituían por ';' --- alterar datos --- y un salto de
+///   línea rompía la fila).
+/// - Las comillas internas se duplican (`"` -> `""`).
+/// - Protección contra inyección de fórmulas (Excel/Sheets): si la celda
+///   empieza por `=`, `+`, `-` o `@` se añade prefijo `'` (dentro de las
+///   comillas; la celda queda como texto inerte).
+pub fn csv_cell(content: &str) -> String {
+    let protegida = match content.chars().next() {
+        Some('=' | '+' | '-' | '@') => format!("'{content}"),
+        _ => content.to_string(),
+    };
+    format!("\"{}\"", protegida.replace('"', "\"\""))
+}
+
+#[cfg(test)]
+mod tests_csv_cell {
+    use super::csv_cell;
+
+    #[test]
+    fn la_coma_se_conserva_entre_comillas() {
+        // AUD-019: antes se sustituía por ';' (dato alterado)
+        assert_eq!(csv_cell("C:/mi,repo"), "\"C:/mi,repo\"");
+    }
+
+    #[test]
+    fn las_comillas_internas_se_duplican() {
+        assert_eq!(csv_cell("di\"go"), "\"di\"\"go\"");
+    }
+
+    #[test]
+    fn el_salto_de_linea_se_preserva_dentro_de_las_comillas() {
+        // ROMPE la fila visualmente en el texto, es CSV válido de una sola fila
+        assert_eq!(
+            csv_cell("una linea\notra linea"),
+            "\"una linea\notra linea\""
+        );
+    }
+
+    #[test]
+    fn formulas_de_excel_sheets_se_neutralizan_con_prefijo() {
+        assert_eq!(csv_cell("=cmd|'/c calc'!A0"), "\"'=cmd|'/c calc'!A0\"");
+        assert_eq!(csv_cell("+1"), "\"'+1\"");
+        assert_eq!(csv_cell("-rm -rf /"), "\"'-rm -rf /\"");
+        assert_eq!(csv_cell("@bot"), "\"'@bot\"");
+    }
+
+    #[test]
+    fn texto_normal_va_entre_comillas_sin_cambios_internos() {
+        assert_eq!(csv_cell("feat: todo ok"), "\"feat: todo ok\"");
+        assert_eq!(csv_cell(""), "\"\"");
+    }
+
+    #[test]
+    fn solo_el_primer_caracter_inicia_formula() {
+        assert_eq!(csv_cell("a=b"), "\"a=b\"");
     }
 }

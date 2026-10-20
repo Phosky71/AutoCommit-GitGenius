@@ -47,7 +47,15 @@ Checklist de hallazgos de `docs/audit/AUDIT-REPORT.md` para ir marcando conforme
         (tag `-f` no se crea; rama hostil no llega al remoto; rama válida sí).
 - [ ] AUD-017 Dry run sin HEAD no incluye untracked (`git.rs:158-166`)
 - [ ] AUD-018 Errores de git sin stderr (`git.rs`, `commands.rs:124-135`)
-- [ ] AUD-019 Export CSV con datos alterados y CSV injection (`commands.rs:324-335`)
+- [x] AUD-019 Export CSV con datos alterados y CSV injection (`commands.rs:324-335`)
+      - FIX: `csv_cell()` (commands.rs): TODA celda de texto entre comillas
+        (RFC 4180), comillas internas dobladas, saltos de línea PRESERVADOS
+        (ya no se sustituyen por espacios ni las comas del repo_path por ';')
+        y neutralización de fórmulas: prefijo `'` si la celda empieza por
+        `= + - @`. Los campos numéricos/bool van sin citar.
+      - Tests: commands::tests_csv_cell (6) + flow_tests::
+        la_exportacion_csv_cita_todo_y_neutraliza_formulas (path con coma,
+        mensaje `=cmd|'/c calc'!A0`, comillas dobladas y salto de línea).
 - [ ] AUD-020 Errores de LLM con body completo en la UI (`llm.rs:113, 141`)
 - [ ] AUD-023 `open_url` permite URLs arbitrarias (`commands.rs:399-419`)
 - [x] AUD-034 ask_llm_if_ready: parseo de "YES" no robusto (`llm.rs:168-172`)

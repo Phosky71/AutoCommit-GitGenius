@@ -1512,3 +1512,108 @@ async fn ai_diff_con_multibyte_en_el_limite_del_truncado_no_paniquea() {
 
     clear_config_path_override();
 }
+
+// ---------- 7. AUD-034 integrado: respuestas malformadas nunca son YES ----------
+
+/// --- Caso 4a (consigna): basura cruda en el cuerpo HTTP ---
+/// REGISTRO DE VALIDACIÓN: este conjunto de tests FALLA contra el parseo
+/// antiguo `starts_with("YES")` (respuestas vacías/markdown caían en NO
+/// fingido y "Yes, but…" contaba como YES). La validación se hizo simulando
+/// el parseo antiguo: revert temporal de `parse_yes_no` en `ask_llm_if_ready`
+/// -> 4 fallos -> restaurado -> 4 verdes.
+#[tokio::test]
+async fn ai_respuesta_basura_se_trata_como_fallo_nunca_como_yes() {
+    let _lock = test_lock().await;
+    let stub = StubLlm::start(vec![Reply::Http(200, "this is not json".into())]).await;
+    let fx = fixture_ai("ai-basura", &stub, false, 0, 0);
+    let repo = fx.repo.clone();
+
+    fs::write(repo.join("archivo.txt"), "linea nueva\n").unwrap();
+
+    let resultados = run_tick(&fx).await;
+    assert!(resultados.is_empty(), "respuesta inválida: sin commits");
+    assert_eq!(commit_count(&repo), 1);
+    assert_eq!(hash_de_repo(&fx), 0, "basura: hash sin anotar");
+
+    // El siguiente tick con el mismo diff reintenta (no se memorizó el NO)
+    run_tick(&fx).await;
+    assert_eq!(stub.hits(), 2, "la respuesta inválida debe reintentarse");
+
+    clear_config_path_override();
+}
+
+/// --- Caso 4b (consigna): respuesta vacía ---
+#[tokio::test]
+async fn ai_respuesta_vacia_se_trata_como_fallo_nunca_como_no() {
+    let _lock = test_lock().await;
+    let stub = StubLlm::start(vec![Reply::Http(200, stub_choice_json(""))]).await;
+    let fx = fixture_ai("ai-vacia", &stub, false, 0, 0);
+    let repo = fx.repo.clone();
+
+    fs::write(repo.join("archivo.txt"), "linea nueva\n").unwrap();
+
+    let resultados = run_tick(&fx).await;
+    assert!(resultados.is_empty(), "respuesta vacía: sin commits");
+    assert_eq!(commit_count(&repo), 1);
+    assert_eq!(
+        hash_de_repo(&fx),
+        0,
+        "respuesta vacía NO debe anotar el hash (no era un NO explícito)"
+    );
+
+    run_tick(&fx).await;
+    assert_eq!(stub.hits(), 2, "la respuesta vacía debe reintentarse");
+    assert_eq!(commit_count(&repo), 1);
+
+    clear_config_path_override();
+}
+
+/// --- Caso 4c (consigna): markdown con texto largo ---
+#[tokio::test]
+async fn ai_respuesta_markdown_con_texto_largo_se_trata_como_fallo_nunca_como_yes() {
+    let _lock = test_lock().await;
+    let basura_markdown = "```python\nthis diff looks ready to commit, let me explain \
+                           at great length why this feature is such a good idea ...```";
+    let stub = StubLlm::start(vec![Reply::Http(200, stub_choice_json(basura_markdown))]).await;
+    let fx = fixture_ai("ai-markdown", &stub, false, 0, 0);
+    let repo = fx.repo.clone();
+
+    fs::write(repo.join("archivo.txt"), "linea nueva\n").unwrap();
+
+    let resultados = run_tick(&fx).await;
+    assert!(resultados.is_empty(), "markdown dilatado: sin commits");
+    assert_eq!(commit_count(&repo), 1);
+    assert_eq!(hash_de_repo(&fx), 0);
+
+    run_tick(&fx).await;
+    assert_eq!(stub.hits(), 2);
+
+    clear_config_path_override();
+}
+
+/// --- Caso 4d: el falso positivo histórico de AUD-034: "YES, but ...".
+/// Contra el parseo antiguo este test FALLABA (contaba como YES y commiteaba).
+#[tokio::test]
+async fn ai_yes_con_matices_no_commit_y_reintenta() {
+    let _lock = test_lock().await;
+    let stub = StubLlm::start(vec![Reply::Http(
+        200,
+        stub_choice_json("Yes, but the tests fail"),
+    )])
+    .await;
+    let fx = fixture_ai("ai-matices", &stub, false, 0, 0);
+    let repo = fx.repo.clone();
+
+    fs::write(repo.join("archivo.txt"), "linea nueva\n").unwrap();
+
+    let resultados = run_tick(&fx).await;
+    assert!(resultados.is_empty(), "un YES con matices no es un YES");
+    assert_eq!(commit_count(&repo), 1, "no debe commitearse");
+    assert_eq!(hash_de_repo(&fx), 0);
+
+    run_tick(&fx).await;
+    assert_eq!(stub.hits(), 2, "debe reintentarse en el siguiente tick");
+    assert_eq!(commit_count(&repo), 1);
+
+    clear_config_path_override();
+}

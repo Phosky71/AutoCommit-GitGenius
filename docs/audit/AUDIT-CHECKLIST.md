@@ -12,7 +12,16 @@ Checklist de hallazgos de `docs/audit/AUDIT-REPORT.md` para ir marcando conforme
 ## Sprint 1 — Flujo de commit/HITL
 
 - [x] AUD-005 `git tag` fallido tras commit abandona push + historial (`commands.rs:132-142`)
-- [ ] AUD-006 Inyección de token inconsistente entre timer y confirm_commit (`commands.rs:152-163`)
+- [x] AUD-006 Inyección de token inconsistente entre timer y confirm_commit (`commands.rs:152-163`)
+      - FIX: `build_authenticated_remote(url, token) -> Option<String>` único en
+        `git.rs`, usado por el timer y por confirm_commit. Descarta credenciales
+        previas (`usuario@` / `usuario:pass@`), no inyecta nada en ssh:/file:/
+        git:// o sin esquema, y con token vacío devuelve None.
+      - Tests: git::tests (6 casos unitarios) + flow_tests::
+        push_con_credenciales_previas_no_filtran_el_token_en_los_mensajes
+        (remoto https con usuario@ en puerto cerrado: push falla de forma
+        controlada y ningún mensaje ni entrada del historial contiene el token
+        ni la URL).
 - [x] AUD-008 Race entre timer y commit manual (doble commit posible) (`timer.rs`, `commands.rs:12-98`)
 - [x] AUD-009 HITL pendiente encadenado sin guardas (`timer.rs:111-149`)
 - [x] AUD-015 Historial de confirm_commit con stats a 0 (`commands.rs:188-200`)

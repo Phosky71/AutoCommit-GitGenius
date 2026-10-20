@@ -210,9 +210,12 @@ pub async fn confirm_commit(
         let remote_args = vec!["remote", "get-url", &push_remote];
         if let Ok(out) = git_command(&path).args(&remote_args).output() {
             let url = String::from_utf8_lossy(&out.stdout).trim().to_string();
-            if url.starts_with("https://") {
-                target_remote =
-                    url.replacen("https://", &format!("https://{}@", git_token.trim()), 1);
+            // FIX AUD-006: misma construcción de URL con token que el timer
+            // (builder único en git.rs). El replacen anterior dejaba remotos
+            // con credenciales previas como "https://token@usuario@host/..."
+            // y el push manual fallaba pese a un token válido.
+            if let Some(con_token) = crate::git::build_authenticated_remote(&url, &git_token) {
+                target_remote = con_token;
                 push_args.push("-c".to_string());
                 push_args.push("credential.helper=".to_string());
             }

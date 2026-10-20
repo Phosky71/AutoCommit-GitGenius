@@ -1617,3 +1617,117 @@ async fn ai_yes_con_matices_no_commit_y_reintenta() {
 
     clear_config_path_override();
 }
+
+// ---------- 8. AUD-006: push con token consistente y sin filtrarse ----------
+
+#[tokio::test]
+async fn push_con_credenciales_previas_no_filtran_el_token_en_los_mensajes() {
+    let _lock = test_lock().await;
+    let fx = fixture("aud006", false, 0, 30);
+    let repo = fx.repo.clone();
+    let repo_path = fx.repo_path();
+
+    tok_fake_token(&fx, "st-test-token-31337");
+
+    // (a) Remoto https con credenciales PREVIAS (usuario@) apuntando a un
+    // puerto cerrado: el push falla, pero ninguna parte del resultado ni del
+    // historial debe contener el token ni la URL (el token viaja solo en argv).
+    // BUG AUD-006: con credenciales previas, confirm_commit producía
+    // "https://token@usuario@host/..." malformada.
+    let remoto_mal = "https://usuario@127.0.0.1:9/no/acceso.git";
+    let _ = git_ok(&repo, &["remote", "add", "origin", remoto_mal]);
+
+    fs::write(repo.join("archivo.txt"), "cambio uno\n").unwrap();
+    let resultado = confirm_commit(
+        repo_path.clone(),
+        "feat: cambio uno".into(),
+        true, // push_enabled
+        false,
+        None,
+        fx.state(),
+    )
+    .await
+    .expect("confirm_commit aunque el push falle");
+    assert_eq!(
+        commit_count(&repo),
+        2,
+        "el commit existe pese al push fallido"
+    );
+    assert!(
+        resultado.message.contains("Push failed"),
+        "el push al puerto cerrado debe reportar fallo: {}",
+        resultado.message
+    );
+    for texto in [
+        resultado.message.as_str(),
+        mensaje_de_historial(&fx, &repo_path).as_str(),
+    ] {
+        assert!(
+            !texto.contains("st-test-token-31337"),
+            "ningún mensaje debe contener el token: {}",
+            texto
+        );
+        assert!(
+            !texto.contains("127.0.0.1:9"),
+            "ningún mensaje debe contener la URL con token: {}",
+            texto
+        );
+    }
+
+    // (b) Con un remoto local (no https) el helper devuelve None: se empuja la
+    // URL original sin tocar nada y el push sale bien.
+    let remoto_bare = fx.tmp.path().join("remoto.git");
+    fs::create_dir_all(&remoto_bare).unwrap();
+    git_ok(&remoto_bare, &["init", "--bare", "-q"]);
+    git_ok(
+        &repo,
+        &[
+            "remote",
+            "set-url",
+            "origin",
+            &remoto_bare.to_string_lossy(),
+        ],
+    );
+
+    fs::write(repo.join("archivo.txt"), "cambio dos\n").unwrap();
+    let r2 = confirm_commit(
+        repo_path.clone(),
+        "feat: cambio dos".into(),
+        true,
+        false,
+        None,
+        fx.state(),
+    )
+    .await
+    .expect("confirm_commit con remoto local debe funcionar");
+    assert!(
+        !r2.message.contains("Push failed"),
+        "el push al remoto local debe salir sin fallo: {}",
+        r2.message
+    );
+    assert_eq!(
+        git_ok(&remoto_bare, &["log", "-1", "--pretty=%s", "main"]).trim(),
+        "feat: cambio dos",
+        "la rama debe haberse empujado al remoto local"
+    );
+
+    clear_config_path_override();
+}
+
+/// Fija el token de git (valor de prueba no real) en la configuración.
+fn tok_fake_token(fx: &Fixture, token: &str) {
+    let state = fx.state();
+    let mut c = state.config.lock().unwrap();
+    c.git_token = token.to_string();
+}
+
+/// Último mensaje de historial del repo dado.
+fn mensaje_de_historial(fx: &Fixture, repo_path: &str) -> String {
+    let state = fx.state();
+    let c = state.config.lock().unwrap();
+    c.commit_history
+        .iter()
+        .find(|e| e.repo_path == repo_path)
+        .map(|e| e.message.clone())
+        .unwrap_or_default()
+}

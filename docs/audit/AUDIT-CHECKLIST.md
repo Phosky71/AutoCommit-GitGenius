@@ -31,7 +31,12 @@ Checklist de hallazgos de `docs/audit/AUDIT-REPORT.md` para ir marcando conforme
 - [ ] AUD-019 Export CSV con datos alterados y CSV injection (`commands.rs:324-335`)
 - [ ] AUD-020 Errores de LLM con body completo en la UI (`llm.rs:113, 141`)
 - [ ] AUD-023 `open_url` permite URLs arbitrarias (`commands.rs:399-419`)
-- [ ] AUD-034 ask_llm_if_ready: parseo de "YES" no robusto (`llm.rs:168-172`)
+- [x] AUD-034 ask_llm_if_ready: parseo de "YES" no robusto (`llm.rs:168-172`)
+      - FIX: `parse_yes_no()` en `llm.rs` — YES/NO de token único (tolera
+        puntuación final, fences de código y comillas). Todo lo demás (vacío,
+        markdown, "YES, but...", basura) es FALLO: sin hash anotado y con
+        reintento en el siguiente tick, nunca un YES ni un NO fingido.
+      - Tests: llm.rs::parse_yes_no_* (3 tests) + flow_tests::ai_respuesta_*
 
 ## Sprint 4 — Endurecimiento
 

@@ -233,6 +233,96 @@ pub async fn ask_llm_if_ready(
     )
     .await?;
 
-    // Evaluamos de forma segura si respondió YES
-    Ok(response.trim().to_uppercase().starts_with("YES"))
+    // FIX AUD-034: parseo robusto del veredicto. Un starts_with("YES") daba
+    // por buena cualquier respuesta que empezara por "YES…" (p. ej.
+    // "YES, but the tests fail" o "YESSIR…"), y las respuestas con
+    // markdown/vacías caían en el NO (descarte fingido). Ahora una decisión
+    // inequívoca es YES/NO y todo lo demás es FALLO: el hash no se anota y
+    // el siguiente tick reintenta.
+    match parse_yes_no(&response) {
+        Some(veredicto) => Ok(veredicto),
+        None => {
+            let muestra: String = response.trim().chars().take(120).collect();
+            Err(format!(
+                "LLM decision not parseable as YES/NO: {:?}",
+                muestra
+            ))
+        }
+    }
+}
+
+/// FIX AUD-034: parseo robusto del veredicto YES/NO del LLM.
+/// Devuelve `Some(true)` para un YES inequívoco, `Some(false)` para un NO
+/// inequívoco y `None` cuando la respuesta no es una decisión clara (vacía,
+/// con markdown, con explicaciones o texto arbitrario). Un `None` se trata
+/// como FALLO, nunca como NO: así no se memoriza un descarte falso y el
+/// siguiente tick reintenta la evaluación.
+pub fn parse_yes_no(response: &str) -> Option<bool> {
+    let mut t = response.trim();
+    // Una valla de código completa por delante y por detrás: "```json\nNO\n```"
+    if let Some(rest) = t.strip_prefix("```") {
+        // salta el lenguaje de la valla ("```json" / "```python")
+        t = if let Some(salto) = rest.find('\n') {
+            &rest[salto + 1..]
+        } else {
+            rest
+        };
+    }
+    if let Some(sin_cierre) = t.strip_suffix("```") {
+        t = sin_cierre;
+    }
+    // y las comillas que puedan envolver el veredicto ("\"YES\"" / "'no'")
+    let t = t
+        .trim()
+        .trim_matches(|c: char| c == '"' || c == '\'')
+        .trim();
+    // Un ÚNICO token YES/NO, con puntuación final tolerada ("YES!!!" → "YES").
+    // "YESSIR" o "NOT READY" no lo pasan: la igualdad exige token exacto.
+    let upper = t.to_uppercase();
+    let token = upper.trim_end_matches(|c: char| !c.is_alphanumeric());
+    match token {
+        "YES" => Some(true),
+        "NO" => Some(false),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_yes_no;
+
+    #[test]
+    fn parse_yes_no_acepta_decisiones_inequivocas() {
+        assert_eq!(parse_yes_no("YES"), Some(true));
+        assert_eq!(parse_yes_no("yes"), Some(true));
+        assert_eq!(parse_yes_no("  YES  "), Some(true));
+        assert_eq!(parse_yes_no("YES."), Some(true));
+        assert_eq!(parse_yes_no("YES!"), Some(true));
+        assert_eq!(parse_yes_no("YES!!!"), Some(true));
+        assert_eq!(parse_yes_no("NO"), Some(false));
+        assert_eq!(parse_yes_no("no."), Some(false));
+    }
+
+    #[test]
+    fn parse_yes_no_acepta_markdown_y_comillas_que_envuelven_la_decision() {
+        assert_eq!(parse_yes_no("```YES```"), Some(true));
+        assert_eq!(parse_yes_no("```json\nNO\n```"), Some(false));
+        assert_eq!(parse_yes_no("\"YES\""), Some(true));
+        assert_eq!(parse_yes_no("'no'"), Some(false));
+    }
+
+    #[test]
+    fn parse_yes_no_rechaza_lo_que_no_es_una_decision() {
+        // Falsos positivos del parseo antiguo (starts_with "YES")
+        assert_eq!(parse_yes_no("YESSIR"), None);
+        assert_eq!(parse_yes_no("YES, but the tests fail"), None);
+        assert_eq!(parse_yes_no("NOT READY"), None);
+        assert_eq!(parse_yes_no("yes sir"), None);
+        // Markdown, texto largo y vacío: nunca son YES
+        assert_eq!(
+            parse_yes_no("```python\nthis diff looks fine, let me explain at great length ...```"),
+            None
+        );
+        assert_eq!(parse_yes_no(""), None);
+    }
 }

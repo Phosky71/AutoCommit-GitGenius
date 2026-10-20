@@ -20,7 +20,7 @@ Checklist de hallazgos de `docs/audit/AUDIT-REPORT.md` para ir marcando conforme
 ## Sprint 2 — Settings/config
 
 - [ ] AUD-010 `save_config` con snapshot de la UI sobrescribe estado del timer (`commands.rs:221-230`)
-- [ ] AUD-014 Select de proveedores sin LocalAI ni Together (`index.html:111-121`)
+- [x] AUD-014 Select de proveedores sin LocalAI ni Together (`index.html:111-121`)
 - [ ] AUD-016 `sanitize_timestamp` no aplicado en run_commit manual (`commands.rs:48`)
 
 ## Sprint 3 — Robustez/seguridad rápidos

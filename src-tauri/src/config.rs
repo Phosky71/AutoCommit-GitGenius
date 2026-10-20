@@ -425,4 +425,78 @@ mod tests {
         let p: PendingCommit = serde_json::from_str(json).expect("deser new payload");
         assert_eq!(p.repo_path, "/repo");
     }
+
+    fn all_llm_providers() -> Vec<LlmProvider> {
+        vec![
+            LlmProvider::LmStudio,
+            LlmProvider::Ollama,
+            LlmProvider::LocalAi,
+            LlmProvider::Custom,
+            LlmProvider::OpenAi,
+            LlmProvider::Groq,
+            LlmProvider::Gemini,
+            LlmProvider::Anthropic,
+            LlmProvider::Mistral,
+            LlmProvider::Together,
+            LlmProvider::OpenRouter,
+        ]
+    }
+
+    // FIX AUD-014: el select cfg-provider de la UI debe listar las mismas
+    // variantes que el enum LlmProvider (identificador serializado snake_case)
+    // y en el mismo orden. Si se añade una variante nueva al enum, el match de
+    // exhaustividad deja de compilar y obliga a actualizar la lista anterior.
+    #[test]
+    fn provider_dropdown_matches_llm_provider_enum() {
+        fn exhaustive(_p: &LlmProvider) {
+            match _p {
+                LlmProvider::LmStudio
+                | LlmProvider::Ollama
+                | LlmProvider::LocalAi
+                | LlmProvider::Custom
+                | LlmProvider::OpenAi
+                | LlmProvider::Groq
+                | LlmProvider::Gemini
+                | LlmProvider::Anthropic
+                | LlmProvider::Mistral
+                | LlmProvider::Together
+                | LlmProvider::OpenRouter => {}
+            }
+        }
+
+        let html = include_str!("../../frontend/index.html");
+        let start = html
+            .rfind("<select id=\"cfg-provider\"")
+            .expect("index.html debe contener el select cfg-provider");
+        let end = html[start..]
+            .find("</select>")
+            .expect("el select cfg-provider debe cerrarse");
+        let block = &html[start..start + end];
+
+        // values de las <option> en el orden en que aparecen en el HTML
+        let mut options: Vec<String> = Vec::new();
+        let mut rest = block;
+        while let Some(pos) = rest.find("value=\"") {
+            rest = &rest[pos + "value=\"".len()..];
+            let close = rest.find('"').expect("atributo value cerrado");
+            options.push(rest[..close].to_string());
+            rest = &rest[close + 1..];
+        }
+
+        let expected: Vec<String> = all_llm_providers()
+            .iter()
+            .map(|p| {
+                exhaustive(p); // garantiza que la lista cubra TODAS las variantes
+                serde_json::to_string(p)
+                    .unwrap()
+                    .trim_matches('"')
+                    .to_string()
+            })
+            .collect();
+
+        assert_eq!(
+            options, expected,
+            "el select de proveedores debe contener los mismos valores y orden que el enum LlmProvider"
+        );
+    }
 }

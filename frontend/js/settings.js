@@ -51,7 +51,8 @@ async function loadSettings() {
         const cfg = await api.loadConfig();
         if (!cfg) return;
 
-        document.getElementById('cfg-provider').value = cfg.provider || 'lmstudio';
+        // FIX AUD-014: fallback con el identificador serializado del enum
+        document.getElementById('cfg-provider').value = cfg.provider || 'lm_studio';
         document.getElementById('cfg-base-url').value = cfg.llm_base_url || '';
         document.getElementById('cfg-model').value = cfg.llm_model_name || '';
         document.getElementById('cfg-threshold').value = cfg.smart_threshold_lines || 10;

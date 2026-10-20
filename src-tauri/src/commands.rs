@@ -686,6 +686,15 @@ pub async fn test_connection(
 
 #[tauri::command]
 pub async fn open_url(url: String) -> crate::config::Result<()> {
+    // FIX AUD-023: el comando recibe cualquier string del frontend y en
+    // Windows se ejecuta vía rundll32 (FileProtocolHandler ≈ ShellExecute),
+    // capaz de invocar handlers arbitrarios del SO (file:, ms-msdt:;
+    // search-ms:, …, data:, javascript: en combinación con XSS — AUD-011).
+    // Allowlist estricta: solo http(s).
+    if !is_safe_open_url(&url) {
+        return Err("open_url only accepts http:// and https:// URLs".into());
+    }
+
     // En Windows usa rundll32 que es seguro y no abre ventanas de consola
     #[cfg(target_os = "windows")]
     let _ = std::process::Command::new("rundll32")
@@ -841,5 +850,39 @@ mod tests_csv_cell {
     #[test]
     fn solo_el_primer_caracter_inicia_formula() {
         assert_eq!(csv_cell("a=b"), "\"a=b\"");
+    }
+}
+
+// FIX AUD-023: allowlist de esquema para `open_url`.
+pub fn is_safe_open_url(url: &str) -> bool {
+    url.starts_with("http://") || url.starts_with("https://")
+}
+
+#[cfg(test)]
+mod tests_open_url {
+    use super::is_safe_open_url;
+
+    #[test]
+    fn acepta_solo_http_y_https() {
+        assert!(is_safe_open_url("https://operia.dev/docs"));
+        assert!(is_safe_open_url("http://localhost:1234/docs"));
+    }
+
+    #[test]
+    fn rechaza_todo_lo_que_no_es_http_o_https() {
+        // Casos de la consigna y del informe de auditoría
+        for url in [
+            "file:///C:/Windows/System32/drivers",
+            "javascript:alert(1)",
+            "data:text/html,<script>alert(1)</script>",
+            "ms-msdt:x",
+            "search-ms:query=regreso",
+            "ftp://host/fichero",
+            "mailto:victima@example.com",
+            "HTTPS://con-mayusculas-se-rechaza",
+            "",
+        ] {
+            assert!(!is_safe_open_url(url), "{:?}", url);
+        }
     }
 }

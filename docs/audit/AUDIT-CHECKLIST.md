@@ -64,7 +64,14 @@ Checklist de hallazgos de `docs/audit/AUDIT-REPORT.md` para ir marcando conforme
         ("[redacted]"); ni el body kilométrico ni la clave llegan a la UI.
       - Tests: llm::tests (3) — body largo multibyte ('→' de 3 bytes) ≤ 500
         bytes sin pánico, api_key nunca en el output, body corto intacto.
-- [ ] AUD-023 `open_url` permite URLs arbitrarias (`commands.rs:399-419`)
+- [x] AUD-023 `open_url` permite URLs arbitrarias (`commands.rs:399-419`)
+      - FIX: allowlist `is_safe_open_url` en commands.rs: solo `http://` y
+        `https://` (case-sensitive). Cualquier otro esquema (file:,
+        javascript:, data:, ms-msdt:, search-ms:, ftp:, mailto:, vacío,
+        mayúsculas) se rechaza con Err y NO se pasa a rundll32/ShellExecute
+        ni al equivalente macOS/Linux.
+      - Tests: commands::tests_open_url (2 — acepta http(s); rechaza los 9
+        esquemas peligrosos y casos límite).
 - [x] AUD-034 ask_llm_if_ready: parseo de "YES" no robusto (`llm.rs:168-172`)
       - FIX: `parse_yes_no()` en `llm.rs` — YES/NO de token único (tolera
         puntuación final, fences de código y comillas). Todo lo demás (vacío,

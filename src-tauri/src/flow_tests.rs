@@ -1734,6 +1734,114 @@ fn mensaje_de_historial(fx: &Fixture, repo_path: &str) -> String {
         .unwrap_or_default()
 }
 
+// ---------- 9b. AUD-018: stderr de git llega al mensaje con causas reales ----------
+
+#[tokio::test]
+async fn el_stderr_de_git_llega_al_mensaje_con_la_causa_real() {
+    let _lock = test_lock().await;
+    let fx = fixture("aud018-stderr", false, 0, 30);
+    let repo = fx.repo.clone();
+    let repo_path = fx.repo_path();
+
+    // Hook pre-commit que rechaza los commits escribiendo la causa por
+    // stderr: antes AUD-018 el usuario solo veía "Git commit failed with
+    // exit code" (el stderr de .status() se descartaba).
+    let hooks = repo.join(".git").join("hooks");
+    fs::create_dir_all(&hooks).unwrap();
+    fs::write(
+        hooks.join("pre-commit"),
+        "#!/bin/sh\necho \"hook rechaza el commit (AUD-018)\" >&2\nexit 1\n",
+    )
+    .unwrap();
+
+    fs::write(repo.join("archivo.txt"), "cambios aud018\n").unwrap();
+
+    let error = run_commit(repo_path.clone(), fx.state()).await.unwrap_err();
+    assert!(
+        error.contains("Git commit failed with exit code"),
+        "formato del error conservado: {}",
+        error
+    );
+    assert!(
+        error.contains("hook rechaza el commit (AUD-018)"),
+        "el stderr del hook debe llegar al usuario: {}",
+        error
+    );
+    assert_eq!(
+        commit_count(&repo),
+        1,
+        "el hook rechazó: no debe haber commit nuevo"
+    );
+
+    clear_config_path_override();
+}
+
+// ---------- 9c. AUD-018 en el push del timer: causa y nada de secretos ----------
+
+#[tokio::test]
+async fn el_stderr_del_push_del_timer_no_filtra_token_ni_url() {
+    let _lock = test_lock().await;
+    let fx = fixture("aud018-push", false, 0, 30);
+    let repo = fx.repo.clone();
+    let repo_path = fx.repo_path();
+
+    tok_fake_token(&fx, "st-test-token-31337");
+
+    // Remoto https con credenciales previas y puerto cerrado: el push del
+    // timer falla; el mensaje ahora incluye la CAUSA (stderr) sin token ni
+    // URL con credenciales (el host/port queda dentro de la URL enmascarada).
+    let _ = git_ok(
+        &repo,
+        &[
+            "remote",
+            "add",
+            "origin",
+            "https://usuario@127.0.0.1:9/no/acceso.git",
+        ],
+    );
+
+    // El fixture arranca sin push; lo activamos (global y repo) para llegar
+    // al push de run_commit_internal.
+    {
+        let state = fx.state();
+        let mut c = state.config.lock().unwrap();
+        c.push_enabled = true;
+        c.repos[0].push_enabled = true;
+    }
+
+    fs::write(repo.join("archivo.txt"), "cambios aud018 push\n").unwrap();
+    let resultado = run_commit(repo_path.clone(), fx.state())
+        .await
+        .expect("run_commit aunque el push falle");
+    assert_eq!(commit_count(&repo), 2, "el commit se creó igual");
+    assert!(
+        resultado.message.contains("Push failed"),
+        "fallo de push reportado: {}",
+        resultado.message
+    );
+    assert!(
+        !resultado.message.contains("st-test-token-31337"),
+        "sin token: {}",
+        resultado.message
+    );
+    // git moderno sanitiza credenciales en su stderr; aún así la política es:
+    // no puede colarse una URL con credenciales (usuario@ o token@)
+    assert!(
+        !resultado.message.contains("usuario@") && !resultado.message.contains("token@"),
+        "sin URL con credenciales: {}",
+        resultado.message
+    );
+    // La causa conectable del stderr debe aparecer (Failed to connect...)
+    assert!(
+        resultado.message.contains("unable to access")
+            || resultado.message.contains("Failed to connect"),
+        "la causa real del push debe llegar al usuario: {}",
+        resultado.message
+    );
+
+    clear_config_path_override();
+}
+
 // ---------- 9. AUD-012: nombres de tag/rama/remoto no llegan crudos a git ----------
 
 #[tokio::test]

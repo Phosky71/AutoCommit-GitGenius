@@ -46,7 +46,23 @@ Checklist de hallazgos de `docs/audit/AUDIT-REPORT.md` para ir marcando conforme
         + flow_tests::los_nombres_de_ref_invalidos_no_llegan_a_git
         (tag `-f` no se crea; rama hostil no llega al remoto; rama válida sí).
 - [ ] AUD-017 Dry run sin HEAD no incluye untracked (`git.rs:158-166`)
-- [ ] AUD-018 Errores de git sin stderr (`git.rs`, `commands.rs:124-135`)
+- [x] AUD-018 Errores de git sin stderr (`git.rs`, `commands.rs:124-135`)
+      - FASE 1 en `run_commit_internal` (refactor/async-git): los tres fallos
+        (`git add`, `git commit`, `git push`) llevan ahora la causa real —
+        stderr truncado a 500 bytes con `truncate_at_char_boundary` y sin
+        secretos (`redact_git_stderr`: URLs con credenciales →
+        `[git-url-redacted]` y token → `[redacted]`); push por `.output()`
+        con timeout 5 min ya no asume "Invalid Token or Branch".
+      - Tests: git::stderr_redact_tests (4, incl. truncado UTF-8)
+        + flow_tests::el_stderr_de_git_llega_al_mensaje_con_la_causa_real
+        (hook pre-commit que rechaza: el texto del hook llega al usuario)
+        + flow_tests::el_stderr_del_push_del_timer_no_filtra_token_ni_url
+        (push al puerto cerrado incluye "unable to access"/"Failed to
+        connect" sin token ni URLs con credenciales).
+      - Pendiente fase 2: los `.status()` de `commands.rs` (manual/tag) —
+        nada filtrable va por argv allí (git sanitiza su stderr), pero el
+        resta cuyo stderr se descarta se resolverá con la migración async de
+        commands.rs.
 - [x] AUD-019 Export CSV con datos alterados y CSV injection (`commands.rs:324-335`)
       - FIX: `csv_cell()` (commands.rs): TODA celda de texto entre comillas
         (RFC 4180), comillas internas dobladas, saltos de línea PRESERVADOS
@@ -81,7 +97,13 @@ Checklist de hallazgos de `docs/audit/AUDIT-REPORT.md` para ir marcando conforme
 
 ## Sprint 4 — Endurecimiento
 
-- [ ] AUD-007 Comandos Git bloqueantes en contexto async Tokio (`git.rs`, `commands.rs:382`) → migración `tokio::process`
+- [~] AUD-007 Comandos Git bloqueantes en contexto async Tokio (`git.rs`, `commands.rs:382`) → migración `tokio::process`
+      - FASE 1 (refactor/async-git): `run_git`/`ejecutar_con_timeout`
+        (tokio::process, kill_on_drop, GIT_TERMINAL_PROMPT=0, timeouts 60 s /
+        push 5 min) y TODO el pipeline de `run_commit_internal` ya async;
+        tests 4 del helper (+1 timeout simulado). Falta: timer.rs (bloque
+        ai), commands.rs (inspección/tag/push manual, dialog en :382),
+        persist_config (siguiente commit).
 - [ ] AUD-011 `csp: null` + devtools en release + atributos sin escapar (`tauri.conf.json`, `Cargo.toml:7`, `repos.js`)
 - [ ] AUD-013 git_token en la línea de comandos del push (`git.rs:315-327`, `commands.rs:156-170`)
 - [ ] AUD-021 max_tokens=256 fijo y sin manejo de 429 (`llm.rs:103, 127`)

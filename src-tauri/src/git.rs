@@ -31,12 +31,9 @@ pub fn git_command(path: &str) -> Command {
 
 /// Timeout por defecto para comandos git (60 s). Un git colgado (red muerta,
 /// prompt de credenciales) no debe bloquear un worker de Tokio para siempre.
-// Consumido cuando run_commit_internal migre al helper (siguiente commit).
-#[allow(dead_code)]
 pub const GIT_DEFAULT_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// Timeout de `git push`: puede arrastrar cientos de MB por red.
-#[allow(dead_code)]
 pub const GIT_PUSH_TIMEOUT: Duration = Duration::from_secs(300);
 
 /// Ejecuta `git <args>` en `repo` de forma ASÍNCRONA (tokio::process) y con
@@ -52,8 +49,6 @@ pub const GIT_PUSH_TIMEOUT: Duration = Duration::from_secs(300);
 /// - Devuelve `std::process::Output` para que los llamadores traten el estado
 ///   y los buffers igual que antes; `Err` solo para spawn inválido /
 ///   timeout / error de Tokio.
-// Se consume en el commit de migración de run_commit_internal (AUD-007 fase 1).
-#[allow(dead_code)]
 pub(crate) async fn run_git<I, S>(
     repo: &str,
     args: I,
@@ -365,6 +360,95 @@ pub async fn llm_commit_message(
     }
 }
 
+// ---------- FIX AUD-018: stderr de git en los mensajes, sin secretos ----------
+
+/// Límite de bytes de stderr que se incluye en los mensajes de error.
+const STDERR_MAX_BYTES: usize = 500;
+
+/// Extrae el stderr de un `Output` de git listo para incluirse en un mensaje:
+/// sin espacios sobrantes, truncado a 500 bytes en frontera de carácter UTF-8
+/// y con los secretos enmascarados (`redact_git_stderr`).
+pub(crate) fn stderr_resumen(out: &Output, git_token: &str) -> String {
+    let binding = String::from_utf8_lossy(&out.stderr);
+    let raw = binding.trim();
+    let truncado = crate::utils_diff::truncate_at_char_boundary(raw, STDERR_MAX_BYTES);
+    redact_git_stderr(truncado, git_token)
+}
+
+/// Enmascara, en un texto de error de git, toda URL con credenciales
+/// (`esquema://usuario@host/...` → `[git-url-redacted]`) y después el token
+/// (`... → [redacted]`). El stderr de un push fallido reproduce la URL del
+/// remoto con el token inyectado: sin este paso, AUD-018 (mostrar stderr)
+/// reabriría la fuga que cerró AUD-006 (que también prohíbe el host en los
+/// mensajes).
+pub(crate) fn redact_git_stderr(stderr: &str, git_token: &str) -> String {
+    let sin_urls = quitar_urls_con_credenciales(stderr);
+    if git_token.trim().is_empty() {
+        sin_urls
+    } else {
+        sin_urls.replace(git_token.trim(), "[redacted]")
+    }
+}
+
+/// Reemplaza cada URL con credenciales (`esquema://algo@host/...`) por
+/// `[git-url-redacted]`. Sin regex (sin dependencias nuevas): recorre el
+/// texto buscando `://`, camina hacia atrás hasta el inicio del esquema y
+/// hacia delante hasta un espacio, comilla o fin de texto; si el fragmento
+/// contiene `@`, es una URL con credenciales y se enmascara completa
+/// (host y ruta incluidos).
+fn quitar_urls_con_credenciales(texto: &str) -> String {
+    let bytes = texto.as_bytes();
+    let mut salida = String::with_capacity(texto.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i..].starts_with(b"://") {
+            // ¿Hay un esquema con letras justo delante? (mirar atrás)
+            let mut inicio = i;
+            let mut hay_letras = false;
+            while inicio > 0 && es_caracter_de_esquema(bytes[inicio - 1]) {
+                if bytes[inicio - 1].is_ascii_alphabetic() {
+                    hay_letras = true;
+                }
+                inicio -= 1;
+            }
+            if hay_letras {
+                let mut fin = i + 3;
+                while fin < bytes.len() && !es_fin_de_url(bytes[fin]) {
+                    fin += 1;
+                }
+                if bytes[inicio..fin].contains(&b'@') {
+                    // URL con credenciales: quitar el esquema ya volcado al
+                    // final de `salida` (se copió carácter a carácter) y
+                    // enmascarar el fragmento completo (host y ruta incluidos).
+                    salida.truncate(salida.len() - (i - inicio));
+                    salida.push_str("[git-url-redacted]");
+                } else {
+                    // URL sin credenciales: en pie (el esquema ya está en salida)
+                    salida.push_str(&texto[i..fin]);
+                }
+                i = fin;
+            } else {
+                salida.push(':');
+                i += 1;
+            }
+        } else {
+            // Copia carácter a carácter respetando fronteras UTF-8.
+            let c = texto[i..].chars().next().unwrap_or('\u{FFFD}');
+            salida.push(c);
+            i += c.len_utf8();
+        }
+    }
+    salida
+}
+
+fn es_caracter_de_esquema(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'+' || b == b'-' || b == b'.'
+}
+
+fn es_fin_de_url(b: u8) -> bool {
+    b.is_ascii_whitespace() || matches!(b, b'\'' | b'"' | b'`' | b'<' | b'>')
+}
+
 // ---------- CORE COMMIT LOGIC ----------
 
 #[allow(clippy::too_many_arguments)]
@@ -414,24 +498,33 @@ pub async fn run_commit_internal(
 
     // 1. Stage (solo si no es dry run)
     if !dry_run {
-        let add_status = git_command(path)
-            .args(["add", "."])
-            .status()
-            .map_err(|e| format!("Git add error: {}", e))?;
+        let add_out = run_git(path, ["add", "."], &[], GIT_DEFAULT_TIMEOUT)
+            .await
+            .map_err(|e| format!("Git add error: {e}"))?;
 
-        if !add_status.success() {
-            return Err(format!("Git add failed with exit code: {}", add_status));
+        if !add_out.status.success() {
+            // FIX AUD-018: la causa de git llega al usuario (stderr truncado
+            // y sin secretos) en vez de solo el código de salida.
+            return Err(format!(
+                "Git add failed with exit code {}: {}",
+                add_out.status,
+                stderr_resumen(&add_out, git_token)
+            ));
         }
     }
 
     // 2. Diff (FIX: Manejo del Dry Run para detectar cambios staged + unstaged)
-    let diff_args = if dry_run {
+    let diff_args: Vec<&str> = if dry_run {
         // Comprobamos si HEAD existe (si no es el primer commit del repo)
-        let has_head = git_command(path)
-            .args(["rev-parse", "--verify", "HEAD"])
-            .output()
-            .map(|o| o.status.success())
-            .unwrap_or(false);
+        let has_head = run_git(
+            path,
+            ["rev-parse", "--verify", "HEAD"],
+            &[],
+            GIT_DEFAULT_TIMEOUT,
+        )
+        .await
+        .map(|o| o.status.success())
+        .unwrap_or(false);
 
         if has_head {
             vec!["diff", "HEAD"]
@@ -442,10 +535,9 @@ pub async fn run_commit_internal(
         vec!["diff", "--cached"]
     };
 
-    let diff_out = git_command(path)
-        .args(&diff_args)
-        .output()
-        .map_err(|e| format!("Git diff error: {}", e))?;
+    let diff_out = run_git(path, diff_args, &[], GIT_DEFAULT_TIMEOUT)
+        .await
+        .map_err(|e| format!("Git diff error: {e}"))?;
 
     let diff_content = String::from_utf8_lossy(&diff_out.stdout);
 
@@ -539,17 +631,21 @@ pub async fn run_commit_internal(
         });
     }
 
-    let files_changed_list: Vec<String> = git_command(path)
-        .args(["diff", "--cached", "--name-only"])
-        .output()
-        .map(|o| {
-            String::from_utf8_lossy(&o.stdout)
-                .lines()
-                .map(|l| l.trim().to_string())
-                .filter(|l| !l.is_empty())
-                .collect()
-        })
-        .unwrap_or_default();
+    let files_changed_list: Vec<String> = run_git(
+        path,
+        ["diff", "--cached", "--name-only"],
+        &[],
+        GIT_DEFAULT_TIMEOUT,
+    )
+    .await
+    .map(|o| {
+        String::from_utf8_lossy(&o.stdout)
+            .lines()
+            .map(|l| l.trim().to_string())
+            .filter(|l| !l.is_empty())
+            .collect()
+    })
+    .unwrap_or_default();
 
     let diff_preview: String = diff_content.lines().take(60).collect::<Vec<_>>().join("\n");
 
@@ -590,15 +686,22 @@ pub async fn run_commit_internal(
         }
     }
 
-    let commit_status = git_command(path)
-        .args(["commit", "-m", &clean_message])
-        .status()
-        .map_err(|e| format!("Git commit error: {}", e))?;
+    let commit_out = run_git(
+        path,
+        ["commit", "-m", &clean_message],
+        &[],
+        GIT_DEFAULT_TIMEOUT,
+    )
+    .await
+    .map_err(|e| format!("Git commit error: {e}"))?;
 
-    if !commit_status.success() {
+    if !commit_out.status.success() {
+        // FIX AUD-018: la causa real (hook de pre-commit, conflicto...),
+        // con stderr truncado y enmascarado.
         return Err(format!(
-            "Git commit failed with exit code: {}",
-            commit_status
+            "Git commit failed with exit code {}: {}",
+            commit_out.status,
+            stderr_resumen(&commit_out, git_token)
         ));
     }
 
@@ -618,10 +721,8 @@ pub async fn run_commit_internal(
             let mut push_args = Vec::new();
             let mut target_remote = push_remote.to_string();
 
-            // Usamos vec! para evitar el error [E0282]
-            let remote_args = vec!["remote", "get-url", "--", push_remote];
-            if let Ok(out) = git_command(path).args(&remote_args).output() {
-                // (o sin .await si dejaste el síncrono)
+            let remote_args = ["remote", "get-url", "--", push_remote];
+            if let Ok(out) = run_git(path, remote_args, &[], GIT_DEFAULT_TIMEOUT).await {
                 let url = String::from_utf8_lossy(&out.stdout).trim().to_string();
                 // FIX AUD-006: construcción única de la URL con token (gestiona
                 // credenciales previas y esquemas no https de forma idéntica
@@ -640,17 +741,18 @@ pub async fn run_commit_internal(
             push_args.push("--".to_string());
             push_args.push(push_branch.to_string());
 
-            // Al remover el .await arreglamos el error [E0277]
-            let push_status = git_command(path)
-                .args(&push_args)
-                .status()
-                .map_err(|e| format!("Git push error: {}", e))?;
+            // FIX AUD-007: el push va por run_git con timeout largo
+            // (GIT_PUSH_TIMEOUT, 5 min) sin bloquear el worker de Tokio.
+            let push_out = run_git(path, &push_args, &[], GIT_PUSH_TIMEOUT)
+                .await
+                .map_err(|e| format!("Git push error: {e}"))?;
 
-            if !push_status.success() {
-                clean_message = format!(
-                    "{} (⚠️ Push failed: Invalid Token or Branch)",
-                    clean_message
-                );
+            if !push_out.status.success() {
+                // FIX AUD-018: la causa real del fracaso en el mensaje (stderr
+                // enmascarado: puede reproducir la URL con el token) en lugar
+                // de una causa asumida "Invalid Token or Branch".
+                let causa = stderr_resumen(&push_out, git_token);
+                clean_message = format!("{} (⚠️ Push failed: {causa})", clean_message);
             }
         }
     }
@@ -817,6 +919,81 @@ mod git_run_tests {
             resultado.contains("timed out") && resultado.contains("(proceso eliminado)"),
             "mensaje de timeout esperado, obtenido: {}",
             resultado
+        );
+    }
+}
+
+// ---------- Tests de redacción de stderr (AUD-018) ----------
+
+#[cfg(all(test, target_os = "windows"))]
+mod stderr_redact_tests {
+    use super::{redact_git_stderr, stderr_resumen};
+    use std::os::windows::process::ExitStatusExt;
+    use std::process::{ExitStatus, Output};
+
+    fn salida_con_stderr(stderr: &str) -> Output {
+        Output {
+            status: ExitStatus::from_raw(1),
+            stdout: Vec::new(),
+            stderr: stderr.as_bytes().to_vec(),
+        }
+    }
+
+    #[test]
+    fn el_stderr_del_push_con_token_no_filtra_ni_url_ni_token() {
+        let stderr = "fatal: unable to access 'https://st-test-token-31337@127.0.0.1:9/no/acceso.git/': Failed to connect to 127.0.0.1 port 9 after 1 ms: Could not connect to server";
+        let limpio = redact_git_stderr(stderr, "st-test-token-31337");
+        assert!(
+            limpio.contains("Failed to connect") && limpio.contains("fatal: unable to access"),
+            "la CAUSA debe sobrevivir: {}",
+            limpio
+        );
+        assert!(
+            !limpio.contains("st-test-token-31337"),
+            "sin token: {}",
+            limpio
+        );
+        assert!(
+            !limpio.contains("127.0.0.1:9"),
+            "sin host/puerto de la URL con credenciales: {}",
+            limpio
+        );
+        assert!(limpio.contains("[git-url-redacted]"));
+    }
+
+    #[test]
+    fn stderr_sin_urls_llega_intacto_y_el_token_se_enmascara() {
+        let stderr = "error: failed to push some refs to 'origin'";
+        assert_eq!(redact_git_stderr(stderr, ""), stderr);
+        assert_eq!(
+            redact_git_stderr("fatal: Authentication failed for tok12345", "tok12345"),
+            "fatal: Authentication failed for [redacted]"
+        );
+    }
+
+    #[test]
+    fn urls_sin_credenciales_se_mantienen() {
+        let stderr = "warning: redirecting to https://example.com/orig/repo.git/";
+        assert_eq!(redact_git_stderr(stderr, ""), stderr);
+        // Solo un @ dentro del esqueleto sin esquema no es una URL a enmascarar
+        let medio = "contacto en usuario@host para detalles";
+        assert_eq!(redact_git_stderr(medio, ""), medio);
+    }
+
+    #[test]
+    fn stderr_se_trunca_en_frontera_utf8() {
+        // 499 bytes ASCII + un carácter de 3 bytes: el corte a 500 caería
+        // dentro del carácter; debe retroceder a frontera sin panic.
+        let body = format!("{}{}", "x".repeat(499), "→→→ filtrado");
+        let out = stderr_resumen(&salida_con_stderr(&body), "");
+        assert!(
+            out.len() <= 500,
+            "stderr truncado a 500 bytes: {}",
+            out.len()
+        );
+        assert!(
+            out.starts_with("x".repeat(495).as_str()),
+            "contenido conservado"
         );
     }
 }

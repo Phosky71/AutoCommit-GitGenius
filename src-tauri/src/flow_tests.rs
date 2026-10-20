@@ -10,9 +10,12 @@ use std::fs;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::process::Output;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 
 use tauri::Manager;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use crate::commands::{cancel_pending, confirm_commit, run_commit, save_settings};
 use crate::config::{
@@ -995,6 +998,516 @@ async fn save_settings_no_sobrescribe_el_estado_del_timer() {
     assert!(
         !json.contains("\"provider\": \"lm_studio\""),
         "el provider debe haberse actualizado en el persistido"
+    );
+
+    clear_config_path_override();
+}
+
+// ---------- 6. Modo `ai` (AUD-004 / AUD-034): LLM falso sobre HTTP ----------
+
+// Elección de herramienta: en lugar de `httpmock`/`wiremock` el stub es un
+// `TcpListener` de Tokio. Motivos: (a) cero dependencias nuevas — Tokio ya
+// es dependencia ordinaria del binario, así que nada de esto puede filtrarse
+// al build de release; (b) es lo bastante real para `reqwest`
+// (Content-Length, Connection: close, códigos 200/500) y a la vez permite
+// responder basura cruda o cortar la conexión sin responder, justo lo que
+// exigen los casos de AUD-034 (respuestas malformadas) y de fallo de red;
+// (c) sin fricción con la toolchain `x86_64-pc-windows-gnu` del proyecto.
+
+/// Respuesta programada del stub para una petición entrante.
+#[derive(Clone)]
+enum Reply {
+    /// HTTP `status` con el cuerpo indicado.
+    Http(u16, String),
+    /// Acepta la conexión y la cierra sin responder: reqwest ve una
+    /// conexión rota (mismo camino de error que un timeout del cliente HTTP).
+    Reset,
+}
+
+struct Replies {
+    list: Vec<Reply>,
+    next: usize,
+}
+
+impl Replies {
+    /// Devuelve la siguiente respuesta programada; agotada la lista, repite
+    /// la última (útil para verificar reintentos con el mismo fallo).
+    fn take_next(&mut self) -> Reply {
+        let reply = self
+            .list
+            .get(self.next)
+            .cloned()
+            .or_else(|| self.list.last().cloned())
+            .expect("el stub necesita al menos una respuesta programada");
+        if self.next + 1 < self.list.len() {
+            self.next += 1;
+        }
+        reply
+    }
+}
+
+/// Servidor HTTP/1.1 mínimo que sustituye al LLM en los tests de modo `ai`.
+/// Cada test arranca el suyo en un puerto efímero (127.0.0.1:0).
+struct StubLlm {
+    base_url: String,
+    hits: Arc<AtomicUsize>,
+    bodies: Arc<tokio::sync::Mutex<Vec<String>>>,
+    task: tokio::task::JoinHandle<()>,
+}
+
+impl StubLlm {
+    async fn start(replies: Vec<Reply>) -> StubLlm {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind del stub LLM");
+        let addr = listener.local_addr().expect("addr del stub");
+        let hits = Arc::new(AtomicUsize::new(0));
+        let bodies = Arc::new(tokio::sync::Mutex::new(Vec::new()));
+        let replies = Arc::new(tokio::sync::Mutex::new(Replies {
+            list: replies,
+            next: 0,
+        }));
+        let task = tokio::spawn(serve_stub(listener, replies, hits.clone(), bodies.clone()));
+        StubLlm {
+            base_url: format!("http://{}", addr),
+            hits,
+            bodies,
+            task,
+        }
+    }
+
+    fn hits(&self) -> usize {
+        self.hits.load(Ordering::SeqCst)
+    }
+
+    /// Cuerpo de la petición recibida número `i` (0-indexado).
+    async fn body(&self, i: usize) -> String {
+        self.bodies.lock().await[i].clone()
+    }
+}
+
+impl Drop for StubLlm {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+async fn serve_stub(
+    listener: tokio::net::TcpListener,
+    replies: Arc<tokio::sync::Mutex<Replies>>,
+    hits: Arc<AtomicUsize>,
+    bodies: Arc<tokio::sync::Mutex<Vec<String>>>,
+) {
+    loop {
+        let Ok((socket, _)) = listener.accept().await else {
+            break;
+        };
+        let replies = replies.clone();
+        let hits = hits.clone();
+        let bodies = bodies.clone();
+        tokio::spawn(handle_stub_conn(socket, replies, hits, bodies));
+    }
+}
+
+fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    if needle.is_empty() || haystack.len() < needle.len() {
+        return None;
+    }
+    haystack.windows(needle.len()).position(|w| w == needle)
+}
+
+async fn handle_stub_conn(
+    mut socket: tokio::net::TcpStream,
+    replies: Arc<tokio::sync::Mutex<Replies>>,
+    hits: Arc<AtomicUsize>,
+    bodies: Arc<tokio::sync::Mutex<Vec<String>>>,
+) {
+    hits.fetch_add(1, Ordering::SeqCst);
+
+    // Cabeceras hasta \r\n\r\n
+    let mut buf: Vec<u8> = Vec::new();
+    let mut chunk = [0u8; 4096];
+    let head_end = loop {
+        if let Some(i) = find_subslice(&buf, b"\r\n\r\n") {
+            break i;
+        }
+        let n = socket.read(&mut chunk).await.unwrap_or(0);
+        if n == 0 {
+            return; // el cliente se fue antes de completar la petición
+        }
+        buf.extend_from_slice(&chunk[..n]);
+        if buf.len() > 1 << 20 {
+            return; // petición absurda: no servir
+        }
+    };
+
+    // Consumir el cuerpo según Content-Length (reqwest envía JSON con length)
+    let headers = String::from_utf8_lossy(&buf[..head_end]).to_ascii_lowercase();
+    let content_length: usize = headers
+        .lines()
+        .find_map(|l| l.strip_prefix("content-length:"))
+        .and_then(|v| v.trim().parse().ok())
+        .unwrap_or(0);
+    let mut body = buf[(head_end + 4).min(buf.len())..].to_vec();
+    while body.len() < content_length {
+        let n = socket.read(&mut chunk).await.unwrap_or(0);
+        if n == 0 {
+            break;
+        }
+        body.extend_from_slice(&chunk[..n]);
+    }
+    bodies
+        .lock()
+        .await
+        .push(String::from_utf8_lossy(&body).into_owned());
+
+    match replies.lock().await.take_next() {
+        Reply::Reset => {
+            // Sin respuesta: al soltar el socket reqwest ve la conexión rota
+        }
+        Reply::Http(status, payload) => {
+            let reason = match status {
+                200 => "OK",
+                500 => "Internal Server Error",
+                _ => "OK",
+            };
+            let response = format!(
+                "HTTP/1.1 {} {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                status,
+                reason,
+                payload.len(),
+                payload
+            );
+            let _ = socket.write_all(response.as_bytes()).await;
+            let _ = socket.flush().await;
+        }
+    }
+    // Al soltar el socket la conexión se cierra (Connection: close)
+}
+
+/// Cuerpo JSON de `chat/completions` con el contenido indicado en la primera
+/// elección (formato mínimo suficiente para `ChatCompletionResponse`).
+fn stub_choice_json(content: &str) -> String {
+    serde_json::json!({
+        "choices": [
+            {
+                "index": 0,
+                "finish_reason": "stop",
+                "message": {
+                    "role": "assistant",
+                    "content": content
+                }
+            }
+        ]
+    })
+    .to_string()
+}
+
+/// Número de índices temporales del timer (`auto-commit-index-*.tmp`) que
+/// quedan en el directorio temporal del sistema.
+fn auto_commit_index_files_left() -> usize {
+    let mut n = 0;
+    if let Ok(entradas) = fs::read_dir(std::env::temp_dir()) {
+        for entrada in entradas.flatten() {
+            let nombre = entrada.file_name().to_string_lossy().into_owned();
+            if nombre.starts_with("auto-commit-index-") && nombre.ends_with(".tmp") {
+                n += 1;
+            }
+        }
+    }
+    n
+}
+
+/// Reproduce (con un índice temporal privado, no en el temp root) el diff
+/// `add .` + `diff --cached` que el timer envía al LLM en modo `ai`.
+fn diff_con_indice_temporal(repo: &Path, index: &Path) -> String {
+    let staged = crate::git::git_command(&repo.to_string_lossy())
+        .env("GIT_INDEX_FILE", index)
+        .args(["add", "."])
+        .status()
+        .expect("add al índice temporal de prueba");
+    assert!(staged.success(), "add al índice temporal de prueba");
+    let out = crate::git::git_command(&repo.to_string_lossy())
+        .env("GIT_INDEX_FILE", index)
+        .args(["diff", "--cached"])
+        .output()
+        .expect("diff del índice temporal de prueba");
+    assert!(out.status.success(), "diff del índice temporal de prueba");
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+/// Como `fixture`, pero con el provider apuntando al stub HTTP (vía la config
+/// existente de base_url del proveedor Custom, sin variables de entorno ni
+/// features) y el repo en trigger_mode "ai".
+fn fixture_ai(tag: &str, stub: &StubLlm, hitl: bool, cooldown: u64, interval: u64) -> Fixture {
+    let fx = fixture(tag, hitl, cooldown, interval);
+    {
+        let state = fx.state();
+        let mut c = state.config.lock().unwrap();
+        c.provider = LlmProvider::Custom;
+        c.llm_base_url = stub.base_url.clone();
+        c.llm_model_name = "stub-model".to_string();
+        c.llm_api_key = "stub-key".to_string();
+        // Sin smart mode: el mensaje del commit es el fallback determinista y
+        // la ÚNICA llamada al LLM del tick es la evaluación YES/NO.
+        c.smart_mode = SmartMode::Never;
+        c.repos[0].trigger_mode = "ai".to_string();
+    }
+    fx
+}
+
+fn hash_de_repo(fx: &Fixture) -> u64 {
+    fx.state().config.lock().unwrap().repos[0].last_checked_diff_hash
+}
+
+/// --- Caso 1 (consigna): NO explícito ---
+#[tokio::test]
+async fn ai_no_explicito_no_commitea_anota_el_hash_y_no_rellama_al_llm() {
+    let _lock = test_lock().await;
+    let stub = StubLlm::start(vec![Reply::Http(200, stub_choice_json("NO"))]).await;
+    let fx = fixture_ai("ai-no", &stub, false, 0, 0);
+    let repo = fx.repo.clone();
+
+    fs::write(repo.join("archivo.txt"), "linea nueva\n").unwrap();
+    let porcelain_antes = git_ok(&repo, &["status", "--porcelain"]);
+
+    // --- Tick 1: el LLM responde NO ---
+    let resultados = run_tick(&fx).await;
+    assert!(
+        resultados.is_empty(),
+        "un NO explícito no produce resultados de commit: {:?}",
+        resultados
+    );
+    assert_eq!(commit_count(&repo), 1, "no debe crearse commit");
+    assert_eq!(
+        git_ok(&repo, &["status", "--porcelain"]),
+        porcelain_antes,
+        "el estado del repo debe quedar idéntico al de antes del tick"
+    );
+    assert!(
+        staged_files(&repo).is_empty(),
+        "el índice real no debe quedar contaminado (evaluación sobre índice temporal, AUD-004)"
+    );
+    assert_ne!(
+        hash_de_repo(&fx),
+        0,
+        "un NO explícito debe anotar el hash del diff evaluado"
+    );
+    assert_eq!(stub.hits(), 1);
+
+    // --- Tick 2 con el MISMO diff: no se vuelve a llamar al LLM ---
+    run_tick(&fx).await;
+    assert_eq!(
+        stub.hits(),
+        1,
+        "con el hash del NO anotado, el mismo diff no debe re-evaluarse por el LLM"
+    );
+    assert_eq!(commit_count(&repo), 1);
+
+    // El índice temporal se limpia en todos los veredictos
+    assert_eq!(
+        auto_commit_index_files_left(),
+        0,
+        "ningún índice temporal del timer debe quedar"
+    );
+
+    clear_config_path_override();
+}
+
+/// --- Caso 2 (consigna): YES explícito, sin HITL ---
+#[tokio::test]
+async fn ai_yes_commit_directo_y_el_hash_no_queda_descartado() {
+    let _lock = test_lock().await;
+    let stub = StubLlm::start(vec![Reply::Http(200, stub_choice_json("YES"))]).await;
+    let fx = fixture_ai("ai-yes", &stub, false, 0, 0);
+    let repo = fx.repo.clone();
+
+    fs::write(repo.join("archivo.txt"), "linea nueva\n").unwrap();
+
+    let resultados = run_tick(&fx).await;
+    assert_eq!(resultados.len(), 1, "un YES continúa el pipeline");
+    assert!(
+        resultados[0].pending_approval.is_none(),
+        "sin HITL debe ser commit directo, no PendingCommit"
+    );
+    assert_eq!(commit_count(&repo), 2, "1 inicial + 1 commit del pipeline");
+    assert_eq!(stub.hits(), 1, "solo la evaluación YES/NO (smart Never)");
+    assert_eq!(
+        hash_de_repo(&fx),
+        0,
+        "un YES no debe marcar el diff como descartado"
+    );
+
+    // El diff evaluado llegó de verdad al stub
+    let cuerpo = stub.body(0).await;
+    assert!(
+        cuerpo.contains("linea nueva"),
+        "el prompt del stub debe contener el diff evaluado"
+    );
+
+    // Con el repo limpio, un segundo tick evalúa diff vacío sin llamar al LLM
+    run_tick(&fx).await;
+    assert_eq!(stub.hits(), 1, "diff vacío no debe llamar al LLM");
+
+    clear_config_path_override();
+}
+
+/// --- Caso 2b (consigna): YES explícito con HITL ---
+#[tokio::test]
+async fn ai_yes_con_hitl_emite_una_aprobacion_y_no_marca_el_hash() {
+    let _lock = test_lock().await;
+    let stub = StubLlm::start(vec![Reply::Http(200, stub_choice_json("YES"))]).await;
+    let fx = fixture_ai("ai-yes-hitl", &stub, true, 0, 0);
+    let repo = fx.repo.clone();
+
+    fs::write(repo.join("archivo.txt"), "linea nueva\n").unwrap();
+
+    let resultados = run_tick(&fx).await;
+    assert_eq!(resultados.len(), 1);
+    assert!(
+        resultados[0].pending_approval.is_some(),
+        "con HITL un YES debe emitir PendingCommit"
+    );
+    assert_eq!(commit_count(&repo), 1, "sin commit hasta confirmar");
+    assert!(
+        !staged_files(&repo).is_empty(),
+        "el diff queda staged para poder confirmar"
+    );
+    assert_eq!(
+        hash_de_repo(&fx),
+        0,
+        "un YES con HITL tampoco debe marcar el hash como descartado"
+    );
+    assert_eq!(stub.hits(), 1);
+
+    // Tick 2: el gate de aprobación pendiente evita otra llamada al LLM
+    let resultados2 = run_tick(&fx).await;
+    assert!(resultados2.is_empty());
+    assert_eq!(
+        stub.hits(),
+        1,
+        "con una aprobación pendiente no debe re-evaluarse el diff"
+    );
+
+    clear_config_path_override();
+}
+
+/// --- Caso 3a (consigna): el LLM contesta HTTP 500 ---
+#[tokio::test]
+async fn ai_http_500_no_anota_hash_y_el_siguiente_tick_reintenta() {
+    let _lock = test_lock().await;
+    // Todas las llamadas responden 500 (se repite la última programada)
+    let stub = StubLlm::start(vec![Reply::Http(500, "{\"error\": \"boom\"}".into())]).await;
+    let fx = fixture_ai("ai-500", &stub, false, 0, 0);
+    let repo = fx.repo.clone();
+
+    fs::write(repo.join("archivo.txt"), "linea nueva\n").unwrap();
+    let porcelain_antes = git_ok(&repo, &["status", "--porcelain"]);
+
+    let resultados = run_tick(&fx).await;
+    assert!(resultados.is_empty(), "fallo del LLM: sin commits");
+    assert_eq!(commit_count(&repo), 1);
+    assert_eq!(
+        git_ok(&repo, &["status", "--porcelain"]),
+        porcelain_antes,
+        "el índice real no debe tocarse al fallar el LLM"
+    );
+    assert_eq!(
+        hash_de_repo(&fx),
+        0,
+        "al fallar el LLM NO debe anotarse el hash"
+    );
+
+    // El siguiente tick con el mismo diff reintenta la llamada
+    run_tick(&fx).await;
+    assert_eq!(
+        stub.hits(),
+        2,
+        "sin hash anotado, el siguiente tick debe reintentar la evaluación"
+    );
+    assert_eq!(commit_count(&repo), 1, "sigue sin commits");
+    assert_eq!(hash_de_repo(&fx), 0);
+    assert_eq!(
+        auto_commit_index_files_left(),
+        0,
+        "el índice temporal se limpia incluso al fallar"
+    );
+
+    clear_config_path_override();
+}
+
+/// --- Caso 3b (consigna): fallo de red — la conexión se corta sin responder.
+/// Es el mismo camino de error de reqwest que un timeout real: el
+/// `HTTP_CLIENT` global tiene un timeout fijo de 45 s y no es viable esperar
+/// esos 45 s por test; ante tanto un timeout como una conexión rota, reqwest
+/// produce un `Err` que la evaluación `ai` trata igual (sin hash, reintento).
+/// No se cambia el timeout de producción para hacer esto testeable.
+#[tokio::test]
+async fn ai_conexion_cortada_no_anota_hash_y_el_siguiente_tick_reintenta() {
+    let _lock = test_lock().await;
+    let stub = StubLlm::start(vec![Reply::Reset]).await;
+    let fx = fixture_ai("ai-reset", &stub, false, 0, 0);
+    let repo = fx.repo.clone();
+
+    fs::write(repo.join("archivo.txt"), "linea nueva\n").unwrap();
+
+    let resultados = run_tick(&fx).await;
+    assert!(resultados.is_empty());
+    assert_eq!(commit_count(&repo), 1);
+    assert_eq!(hash_de_repo(&fx), 0, "fallo de conexión: sin hash anotado");
+
+    run_tick(&fx).await;
+    assert_eq!(stub.hits(), 2, "el siguiente tick debe reintentar");
+    assert_eq!(commit_count(&repo), 1);
+
+    clear_config_path_override();
+}
+
+/// --- Caso 5 (consigna): multibyte en el límite del truncado ---
+#[tokio::test]
+async fn ai_diff_con_multibyte_en_el_limite_del_truncado_no_paniquea() {
+    let _lock = test_lock().await;
+    let stub = StubLlm::start(vec![Reply::Http(200, stub_choice_json("YES"))]).await;
+    let fx = fixture_ai("ai-truncado", &stub, false, 0, 0);
+    let repo = fx.repo.clone();
+
+    // El timer trunca a 4000 bytes. Preparamos el contenido para que el corte
+    // caiga EN MEDIO de un carácter multibyte ('→' son 3 bytes, 'x' 1 byte):
+    // desplazando 0..3 posiciones siempre existe alguna que cruza un carácter.
+    let probe_index = fx.tmp.path().join("probe-index");
+    let mut contenido = "→".repeat(1400); // 4200 bytes
+    let mut encontrado = false;
+    for extra in 0..3 {
+        let iteracion = format!("{}{}", "x".repeat(extra), contenido);
+        let ruta = repo.join("grande.txt");
+        fs::write(&ruta, &iteracion).unwrap();
+        let diff = diff_con_indice_temporal(&repo, &probe_index);
+        contenido = iteracion;
+        assert!(
+            diff.len() > 4000,
+            "el diff de la prueba debe superar el truncado: {} bytes",
+            diff.len()
+        );
+        if !diff.is_char_boundary(4000) {
+            encontrado = true;
+            break;
+        }
+    }
+    assert!(
+        encontrado,
+        "debe existir un ajuste que ponga el corte dentro de un carácter multibyte"
+    );
+
+    // YES → el pipeline continúa; si hubiese un panic el test fallaría
+    let resultados = run_tick(&fx).await;
+    assert_eq!(resultados.len(), 1);
+    assert_eq!(commit_count(&repo), 2, "con YES se crea el commit");
+
+    // El diff llegó truncado de forma segura al stub
+    let cuerpo = stub.body(0).await;
+    assert!(
+        cuerpo.contains("(Diff truncated)..."),
+        "el stub debe recibir el diff con el aviso de truncado"
     );
 
     clear_config_path_override();

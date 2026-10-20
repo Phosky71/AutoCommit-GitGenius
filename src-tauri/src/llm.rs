@@ -131,7 +131,7 @@ pub async fn call_llm_with_system(
             return Err(format!(
                 "Anthropic error (HTTP {}): {}",
                 resp.status(),
-                resp.text().await.unwrap_or_default()
+                truncate_error_body(&resp.text().await.unwrap_or_default(), api_key)
             ));
         }
         let raw_text = resp
@@ -180,7 +180,7 @@ pub async fn call_llm_with_system(
         return Err(format!(
             "LLM API error (HTTP {}): {}",
             resp.status(),
-            resp.text().await.unwrap_or_default()
+            truncate_error_body(&resp.text().await.unwrap_or_default(), api_key)
         ));
     }
     let raw_text = resp
@@ -257,6 +257,21 @@ pub async fn ask_llm_if_ready(
 /// con markdown, con explicaciones o texto arbitrario). Un `None` se trata
 /// como FALLO, nunca como NO: así no se memoriza un descarte falso y el
 /// siguiente tick reintenta la evaluación.
+// FIX AUD-020: el body de error de un proveedor LLM puede ser un HTML
+// kilométrico de un proxy/CDN. Se recorta a ~500 bytes (con frontera de
+// carácter UTF-8, AUD-001) y se enmascara la api_key en el caso (improbable)
+// de que la respuesta la reflejara: ni el body completo ni la clave llegan
+// nunca a la UI.
+/// Normaliza un body de error de proveedor LLM para la UI.
+pub fn truncate_error_body(body: &str, api_key: &str) -> String {
+    let enmascarado = if !api_key.is_empty() && body.contains(api_key) {
+        body.replace(api_key, "[redacted]")
+    } else {
+        body.to_string()
+    };
+    crate::utils_diff::truncate_at_char_boundary(&enmascarado, 500).to_string()
+}
+
 pub fn parse_yes_no(response: &str) -> Option<bool> {
     let mut t = response.trim();
     // Una valla de código completa por delante y por detrás: "```json\nNO\n```"
@@ -289,7 +304,7 @@ pub fn parse_yes_no(response: &str) -> Option<bool> {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_yes_no;
+    use super::{parse_yes_no, truncate_error_body};
 
     #[test]
     fn parse_yes_no_acepta_decisiones_inequivocas() {
@@ -324,5 +339,30 @@ mod tests {
             None
         );
         assert_eq!(parse_yes_no(""), None);
+    }
+
+    // FIX AUD-020: bodies de error truncados y api_key nunca expuesta
+    #[test]
+    fn body_largo_multibyte_se_recorta_a_500_bytes_sin_panico() {
+        // '→' son 3 bytes: el corte del body de error cae dentro de un carácter
+        let body = "→".repeat(1_000); // 3000 bytes
+        let out = truncate_error_body(&body, "");
+        assert!(out.len() <= 500, "{} bytes", out.len());
+        // el recorte es UTF-8 válido (frontera de carácter, AUD-001)
+        assert!(std::str::from_utf8(out.as_bytes()).is_ok());
+        assert!(out.ends_with('→'), "el último carácter completo: {:?}", out);
+    }
+
+    #[test]
+    fn la_api_key_no_aparece_nunca_en_los_bodies_de_error() {
+        let body = "upstream refused: token=st-fake-123 ...".repeat(50);
+        let out = truncate_error_body(&body, "st-fake-123");
+        assert!(!out.contains("st-fake-123"), "{:?}", out);
+        assert!(out.contains("[redacted]"));
+    }
+
+    #[test]
+    fn body_corto_sin_clave_queda_intacto() {
+        assert_eq!(truncate_error_body("rate limited", ""), "rate limited");
     }
 }

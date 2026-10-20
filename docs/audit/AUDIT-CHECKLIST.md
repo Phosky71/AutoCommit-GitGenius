@@ -56,7 +56,14 @@ Checklist de hallazgos de `docs/audit/AUDIT-REPORT.md` para ir marcando conforme
       - Tests: commands::tests_csv_cell (6) + flow_tests::
         la_exportacion_csv_cita_todo_y_neutraliza_formulas (path con coma,
         mensaje `=cmd|'/c calc'!A0`, comillas dobladas y salto de línea).
-- [ ] AUD-020 Errores de LLM con body completo en la UI (`llm.rs:113, 141`)
+- [x] AUD-020 Errores de LLM con body completo en la UI (`llm.rs:113, 141`)
+      - FIX: `truncate_error_body(body, api_key)` en llm.rs aplicado a los
+        errores HTTP de los dos caminos (Anthropic y chat/completions):
+        recorta el body a ~500 bytes con `truncate_at_char_boundary` (UTF-8
+        seguro) y enmascara la api_key si la respuesta la reflejara
+        ("[redacted]"); ni el body kilométrico ni la clave llegan a la UI.
+      - Tests: llm::tests (3) — body largo multibyte ('→' de 3 bytes) ≤ 500
+        bytes sin pánico, api_key nunca en el output, body corto intacto.
 - [ ] AUD-023 `open_url` permite URLs arbitrarias (`commands.rs:399-419`)
 - [x] AUD-034 ask_llm_if_ready: parseo de "YES" no robusto (`llm.rs:168-172`)
       - FIX: `parse_yes_no()` en `llm.rs` — YES/NO de token único (tolera

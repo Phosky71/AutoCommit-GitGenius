@@ -389,7 +389,32 @@ pub fn persist_config(config: &AppConfig) -> Result<()> {
     Ok(())
 }
 
-pub fn push_history(config: &mut AppConfig, entry: CommitHistoryEntry) -> Result<()> {
+// ---------- FIX AUD-007: persistencia fuera del worker async ----------
+
+/// Serializa las escrituras en disco ENTRE comandos async con el lock de
+/// config ya soltado: dos persists en competencia terminan en orden (el último
+/// en procesarse deja el último snapshot; cada snapshot es autoconsistente,
+/// tomado bajo el lock de config). NOTA de disciplina: si un comando A muta
+/// y persiste y después un comando B muta y persiste, B se procesa tras A y
+/// su snapshot contiene ya las mutaciones de A.
+static PERSIST_WRITE_LOCK: std::sync::OnceLock<tokio::sync::Mutex<()>> = std::sync::OnceLock::new();
+
+/// Persistencia async de un snapshot ya capturado bajo el lock de config.
+/// La escritura atómica (tmp + rename) corre en el pool de bloqueo de Tokio
+/// (spawn_blocking): `persist_config` y su lógica NO cambian, solo deja de
+/// bloquear al worker async.
+pub async fn persist_snapshot_async(snapshot: AppConfig) -> Result<()> {
+    let lock = PERSIST_WRITE_LOCK.get_or_init(|| tokio::sync::Mutex::new(()));
+    let _guard = lock.lock().await;
+    tokio::task::spawn_blocking(move || persist_config(&snapshot))
+        .await
+        .map_err(|e| format!("persist join error: {e}"))?
+}
+
+/// Lógica de mutación compartida con el patrón async
+/// (mutar bajo lock → snapshot → persistir fuera del hilo). Sin cambios de
+/// comportamiento (retención de 1000 entradas + last_successful_commit).
+pub fn apply_history_entry(config: &mut AppConfig, entry: CommitHistoryEntry) {
     config.commit_history.push(entry);
 
     if config.commit_history.len() > 1000 {
@@ -398,7 +423,6 @@ pub fn push_history(config: &mut AppConfig, entry: CommitHistoryEntry) -> Result
     }
 
     config.last_successful_commit = now_unix();
-    persist_config(config)
 }
 
 #[cfg(test)]

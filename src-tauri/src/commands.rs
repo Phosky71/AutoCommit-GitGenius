@@ -1,9 +1,8 @@
-use std::fs;
 use tauri::State;
 
 use crate::config::{
-    get_config_path, mask_api_key, now_unix, persist_config, push_history, AppConfig, AppState,
-    CommitHistoryEntry, CommitResult, DiffStatsPublic, LlmProvider, RepoEntry, Result, SmartMode,
+    get_config_path, mask_api_key, now_unix, AppConfig, AppState, CommitHistoryEntry, CommitResult,
+    DiffStatsPublic, LlmProvider, RepoEntry, Result, SmartMode,
 };
 use crate::git::{analyze_diff, git_command, run_commit_internal};
 use crate::llm::call_llm;
@@ -95,11 +94,19 @@ pub async fn run_commit(path: String, state: State<'_, AppState>) -> Result<Comm
             deletions: stats.deletions,
             estimated_tokens: stats.estimated_tokens,
         };
-        let mut c = state.config.lock().map_err(|e| e.to_string())?;
-        if let Some(r) = c.repos.iter_mut().find(|r| r.path == path) {
-            r.last_commit_time = now_unix();
-        }
-        push_history(&mut c, entry)?;
+        // FIX AUD-007: mutación bajo lock y snapshot; la escritura en disco
+        // corre en el pool de bloqueo con el lock YA soltado (clippy no
+        // permite await con el guard vivo y no cambia la semántica de
+        // AUD-008/009: la mutación sigue atómica bajo lock).
+        let snapshot = {
+            let mut c = state.config.lock().map_err(|e| e.to_string())?;
+            if let Some(r) = c.repos.iter_mut().find(|r| r.path == path) {
+                r.last_commit_time = now_unix();
+            }
+            crate::config::apply_history_entry(&mut c, entry);
+            c.clone()
+        };
+        crate::config::persist_snapshot_async(snapshot).await?;
     }
     Ok(result)
 }
@@ -116,11 +123,14 @@ pub async fn confirm_commit(
     // FIX AUD-009: el pendiente se está resolviendo (vía modal). Liberamos el
     // repo de forma incondicional ANTES de ejecutar: si el commit falla, el
     // siguiente ciclo del timer podrá re-emitir una nueva petición.
-    {
+    // FIX AUD-007: la mutación va bajo lock y el snapshot se persiste con el
+    // lock ya soltado (spawn_blocking), sin cambiar el orden de AUD-008/009.
+    let snapshot_aud009 = {
         let mut c = state.config.lock().map_err(|e| e.to_string())?;
         crate::config::set_pending_approval(&mut c, &path, false);
-        persist_config(&c)?;
-    }
+        c.clone()
+    };
+    crate::config::persist_snapshot_async(snapshot_aud009).await?;
 
     let (push_remote, push_branch, git_token) = {
         let c = state.config.lock().map_err(|e| e.to_string())?;
@@ -289,11 +299,17 @@ pub async fn confirm_commit(
         estimated_tokens,
     };
 
-    let mut c = state.config.lock().map_err(|e| e.to_string())?;
-    if let Some(r) = c.repos.iter_mut().find(|r| r.path == path) {
-        r.last_commit_time = now_unix();
-    }
-    push_history(&mut c, entry)?;
+    // FIX AUD-007: mutación bajo lock + snapshot; escritura en el pool de
+    // bloqueo con el lock ya soltado (semántica AUD-008/009 intacta).
+    let snapshot = {
+        let mut c = state.config.lock().map_err(|e| e.to_string())?;
+        if let Some(r) = c.repos.iter_mut().find(|r| r.path == path) {
+            r.last_commit_time = now_unix();
+        }
+        crate::config::apply_history_entry(&mut c, entry);
+        c.clone()
+    };
+    crate::config::persist_snapshot_async(snapshot).await?;
 
     Ok(CommitResult {
         repo_path: path.clone(),
@@ -312,14 +328,19 @@ pub async fn confirm_commit(
 // queda nada staged al descartar.
 #[tauri::command]
 pub async fn cancel_pending(path: String, state: State<'_, AppState>) -> Result<()> {
+    // FIX AUD-007: mutación bajo lock; persistencia en el pool de bloqueo con
+    // el lock ya soltado (drop explícito antes del await).
     let trigger_mode = {
-        let mut c = state.config.lock().map_err(|e| e.to_string())?;
-        let mut trigger_mode = String::new();
-        if let Some(r) = c.repos.iter_mut().find(|r| r.path == path) {
-            trigger_mode = r.trigger_mode.clone();
-        }
-        crate::config::set_pending_approval(&mut c, &path, false);
-        persist_config(&c)?;
+        let (trigger_mode, snapshot) = {
+            let mut c = state.config.lock().map_err(|e| e.to_string())?;
+            let mut trigger_mode = String::new();
+            if let Some(r) = c.repos.iter_mut().find(|r| r.path == path) {
+                trigger_mode = r.trigger_mode.clone();
+            }
+            crate::config::set_pending_approval(&mut c, &path, false);
+            (trigger_mode, c.clone())
+        };
+        crate::config::persist_snapshot_async(snapshot).await?;
         trigger_mode
     };
 
@@ -392,7 +413,9 @@ pub async fn save_settings(
     theme: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<()> {
-    {
+    // FIX AUD-007: mutaciones en bloque bajo lock; escritura fuera del
+    // worker async (lock soltado antes del await).
+    let snapshot = {
         let mut c = state.config.lock().map_err(|e| e.to_string())?;
         if let Some(v) = provider {
             c.provider = v;
@@ -421,8 +444,9 @@ pub async fn save_settings(
         if let Some(v) = theme {
             c.theme = v;
         }
-        persist_config(&c)?;
-    }
+        c.clone()
+    };
+    crate::config::persist_snapshot_async(snapshot).await?;
     Ok(())
 }
 
@@ -434,13 +458,17 @@ pub async fn save_settings(
 )]
 #[tauri::command]
 pub async fn save_config(config: AppConfig, state: State<'_, AppState>) -> Result<()> {
-    let mut app_config = state.config.lock().map_err(|e| e.to_string())?;
-    let history = app_config.commit_history.clone();
-    let last = app_config.last_successful_commit;
-    *app_config = config;
-    app_config.commit_history = history;
-    app_config.last_successful_commit = last;
-    persist_config(&app_config)?;
+    // FIX AUD-007: mismo patrón snapshot + spawn_blocking que save_settings.
+    let snapshot = {
+        let mut app_config = state.config.lock().map_err(|e| e.to_string())?;
+        let history = app_config.commit_history.clone();
+        let last = app_config.last_successful_commit;
+        *app_config = config;
+        app_config.commit_history = history;
+        app_config.last_successful_commit = last;
+        app_config.clone()
+    };
+    crate::config::persist_snapshot_async(snapshot).await?;
     Ok(())
 }
 
@@ -452,15 +480,19 @@ pub async fn get_config(state: State<'_, AppState>) -> Result<AppConfig> {
 #[tauri::command]
 pub async fn load_config_from_file(state: State<'_, AppState>) -> Result<AppConfig> {
     let config_path = get_config_path()?;
-    if config_path.exists() {
-        let s = fs::read_to_string(&config_path).map_err(|e| format!("Read error: {}", e))?;
-        let config: AppConfig =
-            serde_json::from_str(&s).map_err(|e| format!("Config parse error: {}", e))?;
-        *state.config.lock().map_err(|e| e.to_string())? = config.clone();
-        Ok(config)
+    // FIX AUD-007: la lectura del fichero (bloqueante) sale al pool de
+    // bloqueo; el parseo es puro y el lock solo asigna el estado en memoria.
+    let config: AppConfig = if config_path.exists() {
+        let content = tokio::task::spawn_blocking(move || std::fs::read_to_string(&config_path))
+            .await
+            .map_err(|e| format!("read join error: {e}"))?
+            .map_err(|e| format!("Read error: {e}"))?;
+        serde_json::from_str(&content).map_err(|e| format!("Config parse error: {e}"))?
     } else {
-        Ok(AppConfig::default())
-    }
+        AppConfig::default()
+    };
+    *state.config.lock().map_err(|e| e.to_string())? = config.clone();
+    Ok(config)
 }
 
 #[tauri::command]
@@ -579,9 +611,13 @@ pub async fn export_history_csv(state: State<'_, AppState>) -> Result<String> {
 
 #[tauri::command]
 pub async fn clear_commit_history(state: State<'_, AppState>) -> Result<()> {
-    let mut c = state.config.lock().map_err(|e| e.to_string())?;
-    c.commit_history.clear();
-    persist_config(&c)?;
+    // FIX AUD-007: snapshot + spawn_blocking (lock soltado antes del await)
+    let snapshot = {
+        let mut c = state.config.lock().map_err(|e| e.to_string())?;
+        c.commit_history.clear();
+        c.clone()
+    };
+    crate::config::persist_snapshot_async(snapshot).await?;
     Ok(())
 }
 
@@ -590,9 +626,13 @@ pub async fn add_repo(repo: RepoEntry, state: State<'_, AppState>) -> Result<()>
     // FIX AUD-012: remoto y rama se pasan a `git push`; se validan al guardar
     // (la UI ya valida, pero el config.json es editable a mano)
     validar_nombres_ref_del_repo(&repo)?;
-    let mut c = state.config.lock().map_err(|e| e.to_string())?;
-    c.repos.push(repo);
-    persist_config(&c)?;
+    // FIX AUD-007: snapshot + spawn_blocking
+    let snapshot = {
+        let mut c = state.config.lock().map_err(|e| e.to_string())?;
+        c.repos.push(repo);
+        c.clone()
+    };
+    crate::config::persist_snapshot_async(snapshot).await?;
     Ok(())
 }
 
@@ -609,9 +649,13 @@ fn validar_nombres_ref_del_repo(repo: &RepoEntry) -> Result<()> {
 
 #[tauri::command]
 pub async fn remove_repo(id: String, state: State<'_, AppState>) -> Result<()> {
-    let mut c = state.config.lock().map_err(|e| e.to_string())?;
-    c.repos.retain(|r| r.id != id);
-    persist_config(&c)?;
+    // FIX AUD-007: snapshot + spawn_blocking
+    let snapshot = {
+        let mut c = state.config.lock().map_err(|e| e.to_string())?;
+        c.repos.retain(|r| r.id != id);
+        c.clone()
+    };
+    crate::config::persist_snapshot_async(snapshot).await?;
     Ok(())
 }
 
@@ -619,22 +663,26 @@ pub async fn remove_repo(id: String, state: State<'_, AppState>) -> Result<()> {
 pub async fn update_repo(repo: RepoEntry, state: State<'_, AppState>) -> Result<()> {
     // FIX AUD-012: misma validación que en add_repo
     validar_nombres_ref_del_repo(&repo)?;
-    let mut c = state.config.lock().map_err(|e| e.to_string())?;
-    if let Some(r) = c.repos.iter_mut().find(|r| r.id == repo.id) {
-        let old_time = r.last_commit_time;
-        // FIX AUD-003: el estado de runtime (timer y pin) no debe pisarse desde la edición
-        let old_timer_enabled = r.timer_enabled;
-        let old_pinned = r.pinned;
-        // FIX AUD-009: el flag de aprobación pendiente es estado runtime del
-        // timer/HITL; el panel de repos nunca lo debe modificar
-        let old_pending_approval = r.pending_approval;
-        *r = repo;
-        r.last_commit_time = old_time;
-        r.timer_enabled = old_timer_enabled;
-        r.pinned = old_pinned;
-        r.pending_approval = old_pending_approval;
-    }
-    persist_config(&c)?;
+    // FIX AUD-007: snapshot + spawn_blocking
+    let snapshot = {
+        let mut c = state.config.lock().map_err(|e| e.to_string())?;
+        if let Some(r) = c.repos.iter_mut().find(|r| r.id == repo.id) {
+            let old_time = r.last_commit_time;
+            // FIX AUD-003: el estado de runtime (timer y pin) no debe pisarse desde la edición
+            let old_timer_enabled = r.timer_enabled;
+            let old_pinned = r.pinned;
+            // FIX AUD-009: el flag de aprobación pendiente es estado runtime del
+            // timer/HITL; el panel de repos nunca lo debe modificar
+            let old_pending_approval = r.pending_approval;
+            *r = repo;
+            r.last_commit_time = old_time;
+            r.timer_enabled = old_timer_enabled;
+            r.pinned = old_pinned;
+            r.pending_approval = old_pending_approval;
+        }
+        c.clone()
+    };
+    crate::config::persist_snapshot_async(snapshot).await?;
     Ok(())
 }
 
@@ -714,17 +762,20 @@ pub async fn open_url(url: String) -> crate::config::Result<()> {
 
 #[tauri::command]
 pub async fn reorder_repos(repo_ids: Vec<String>, state: State<'_, AppState>) -> Result<()> {
-    let mut c = state.config.lock().map_err(|e| e.to_string())?;
+    // FIX AUD-007: snapshot + spawn_blocking
+    let snapshot = {
+        let mut c = state.config.lock().map_err(|e| e.to_string())?;
 
-    // Ordenamos el vector basándonos en el índice en el que aparecen los IDs en el frontend
-    c.repos.sort_by_cached_key(|r| {
-        repo_ids
-            .iter()
-            .position(|id| id == &r.id)
-            .unwrap_or(usize::MAX)
-    });
-
-    crate::config::persist_config(&c)?;
+        // Ordenamos el vector basándonos en el índice en el que aparecen los IDs en el frontend
+        c.repos.sort_by_cached_key(|r| {
+            repo_ids
+                .iter()
+                .position(|id| id == &r.id)
+                .unwrap_or(usize::MAX)
+        });
+        c.clone()
+    };
+    crate::config::persist_snapshot_async(snapshot).await?;
     Ok(())
 }
 

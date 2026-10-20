@@ -4,8 +4,8 @@ use tauri::{AppHandle, Emitter};
 use tokio::time::{interval, Duration};
 
 use crate::config::{
-    now_unix, push_history, sanitize_timestamp, AppConfig, AppState, CommitHistoryEntry,
-    CommitResult, DiffStatsPublic, InFlightMap, LlmProvider, RepoEntry, Result, SmartMode,
+    now_unix, sanitize_timestamp, AppConfig, AppState, CommitHistoryEntry, CommitResult,
+    DiffStatsPublic, InFlightMap, LlmProvider, RepoEntry, Result, SmartMode,
 };
 use crate::git::run_commit_internal;
 
@@ -324,11 +324,25 @@ pub async fn timer_tick<R: tauri::Runtime>(
                             deletions: stats.deletions,
                             estimated_tokens: stats.estimated_tokens,
                         };
-                        if let Ok(mut c) = config_arc.lock() {
-                            if let Some(re) = c.repos.iter_mut().find(|re| re.path == path) {
-                                re.last_commit_time = now_unix();
+                        // FIX AUD-007: la mutación va bajo lock (igual que
+                        // antes) y el snapshot capturado en ese mismo lock se
+                        // persiste FUERA del worker async y del lock de
+                        // config (spawn_blocking + lock de persistencia).
+                        // NOTA: si falla el lock no hay snapshot ni persist
+                        // (igual que antes con push_history).
+                        let snapshot = {
+                            if let Ok(mut c) = config_arc.lock() {
+                                if let Some(re) = c.repos.iter_mut().find(|re| re.path == path) {
+                                    re.last_commit_time = now_unix();
+                                }
+                                crate::config::apply_history_entry(&mut c, entry);
+                                Some(c.clone())
+                            } else {
+                                None
                             }
-                            let _ = push_history(&mut c, entry);
+                        };
+                        if let Some(snapshot) = snapshot {
+                            let _ = crate::config::persist_snapshot_async(snapshot).await;
                         }
                     }
                     let _ = app_handle.emit("commit-status", &r);

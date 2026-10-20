@@ -1,7 +1,11 @@
-use std::process::Command;
+use std::ffi::OsStr;
+use std::process::{Command, Output};
+use std::time::Duration;
 
 #[cfg(target_os = "windows")]
 use std::os::windows::process::CommandExt;
+
+use tokio::process::Command as TokioCommand;
 
 use crate::config::{
     sanitize_timestamp, CommitResult, DiffStatsPublic, LlmProvider, PendingCommit, Result,
@@ -21,6 +25,88 @@ pub fn git_command(path: &str) -> Command {
     }
 
     cmd
+}
+
+// ---------- FIX AUD-007 (fase 1): helper ASYNC de comandos Git ----------
+
+/// Timeout por defecto para comandos git (60 s). Un git colgado (red muerta,
+/// prompt de credenciales) no debe bloquear un worker de Tokio para siempre.
+// Consumido cuando run_commit_internal migre al helper (siguiente commit).
+#[allow(dead_code)]
+pub const GIT_DEFAULT_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// Timeout de `git push`: puede arrastrar cientos de MB por red.
+#[allow(dead_code)]
+pub const GIT_PUSH_TIMEOUT: Duration = Duration::from_secs(300);
+
+/// Ejecuta `git <args>` en `repo` de forma ASÍNCRONA (tokio::process) y con
+/// timeout: es el único camino que debe usar el pipeline Git dentro de
+/// funciones async. Reemplaza a los `std::process::Command` bloqueantes de
+/// `run_commit_internal` (AUD-007) y captura stdout/stderr con `.output()`
+/// (AUD-018).
+///
+/// - `kill_on_drop(true)`: al vencer el timeout (o abortar el futuro) el
+///   proceso hijo se mata en el Drop evitando procesos git huérfanos.
+/// - Se fija `GIT_TERMINAL_PROMPT=0` (además de los `envs`): un push con auth
+///   pendiente no puede abrir un prompt interactivo y colgar el pipeline.
+/// - Devuelve `std::process::Output` para que los llamadores traten el estado
+///   y los buffers igual que antes; `Err` solo para spawn inválido /
+///   timeout / error de Tokio.
+// Se consume en el commit de migración de run_commit_internal (AUD-007 fase 1).
+#[allow(dead_code)]
+pub(crate) async fn run_git<I, S>(
+    repo: &str,
+    args: I,
+    envs: &[(&str, &str)],
+    timeout: Duration,
+) -> Result<Output>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<OsStr>,
+{
+    let mut cmd = TokioCommand::new("git");
+    cmd.current_dir(repo);
+    cmd.kill_on_drop(true);
+
+    #[cfg(target_os = "windows")]
+    {
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        cmd.as_std_mut().creation_flags(CREATE_NO_WINDOW);
+    }
+
+    // Nunca permitir prompts interactivos de git (colgaría el pipeline)
+    cmd.env("GIT_TERMINAL_PROMPT", "0");
+    for (clave, valor) in envs {
+        cmd.env(clave, valor);
+    }
+    let argv: Vec<S> = args.into_iter().collect();
+    let nombre = argv.first().map_or_else(
+        || "git".to_string(),
+        |s| s.as_ref().to_string_lossy().trim().to_string(),
+    );
+    cmd.args(argv);
+
+    ejecutar_con_timeout(cmd, timeout, &nombre).await
+}
+
+/// Ejecuta un `tokio::process::Command` ya configurado con timeout y matando
+/// el hijo al vencer el plazo (`kill_on_drop`) o al abortar el futuro.
+/// Es la mecánica común de `run_git`; pública para poder probarla con
+/// procesos no-git (timeout simulado determinista).
+#[allow(dead_code)]
+pub(crate) async fn ejecutar_con_timeout(
+    mut cmd: TokioCommand,
+    timeout: Duration,
+    nombre: &str,
+) -> Result<Output> {
+    match tokio::time::timeout(timeout, cmd.output()).await {
+        Ok(Ok(output)) => Ok(output),
+        Ok(Err(e)) => Err(format!("git {nombre} spawn failed: {e}")),
+        Err(_) => Err(format!(
+            "git {nombre} timed out after {:.0}s (proceso eliminado)",
+            timeout.as_secs_f64()
+        )),
+    }
 }
 
 // FIX AUD-006: construcción única de la URL de remoto con token inyectado.
@@ -576,4 +662,161 @@ pub async fn run_commit_internal(
         diff_stats: Some(stats_public),
         pending_approval: None,
     })
+}
+
+// ---------- Tests del helper async (AUD-007 fase 1) ----------
+
+#[cfg(test)]
+mod git_run_tests {
+    use super::{ejecutar_con_timeout, git_command, run_git, GIT_DEFAULT_TIMEOUT};
+    use std::path::PathBuf;
+    use std::time::Duration;
+    use tokio::process::Command as TokioCommand;
+
+    /// Directorio temporal con limpieza a la salida (patrón de flow_tests).
+    struct TempGit {
+        dir: PathBuf,
+        /// Ruta en String para poder devolver `&str` desde `path()`.
+        ruta: String,
+    }
+
+    impl TempGit {
+        fn new(tag: &str) -> TempGit {
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            let dir = std::env::temp_dir().join(format!(
+                "autocommit-run-git-{}-{}-{}",
+                std::process::id(),
+                tag,
+                nanos
+            ));
+            std::fs::create_dir_all(&dir).unwrap();
+            let ruta = dir.to_string_lossy().to_string();
+            let ok = git_command(&ruta).args(["init", "-q"]).output().unwrap();
+            assert!(ok.status.success(), "init del repo temporal");
+            let ok = git_command(&ruta)
+                .args(["config", "user.email", "t@example.com"])
+                .output()
+                .unwrap();
+            assert!(ok.status.success());
+            TempGit { dir, ruta }
+        }
+
+        fn path(&self) -> &str {
+            &self.ruta
+        }
+    }
+
+    impl Drop for TempGit {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    #[tokio::test]
+    async fn run_git_ejecuta_y_devuelve_stdout_en_repos_temporales() {
+        let tg = TempGit::new("ok");
+        std::fs::write(tg.dir.join("a.txt"), "contenido\n").unwrap();
+
+        let add = run_git(tg.path(), ["add", "."], &[], GIT_DEFAULT_TIMEOUT)
+            .await
+            .expect("git add");
+        assert!(
+            add.status.success(),
+            "git add falló: {}",
+            String::from_utf8_lossy(&add.stderr)
+        );
+
+        let diff = run_git(tg.path(), ["diff", "--cached"], &[], GIT_DEFAULT_TIMEOUT)
+            .await
+            .expect("git diff");
+        assert!(diff.status.success());
+        let texto = String::from_utf8_lossy(&diff.stdout);
+        assert!(
+            texto.contains("a.txt"),
+            "el diff staged debe tener a.txt: {}",
+            texto
+        );
+    }
+
+    #[tokio::test]
+    async fn run_git_con_env_inyectado_git_index_file() {
+        // Igual que hace el timer en modo ai (comando "add ."/"diff --cached"
+        // sobre un índice temporal sin tocar el índice real del repo).
+        let tg = TempGit::new("env-index");
+        std::fs::write(tg.dir.join("b.txt"), "sin-staging\n").unwrap();
+
+        let indice = tg.dir.join("temporal-index");
+        // Cow::Borrowed predeterminado: asegurar un String con titularidad
+        // para poder vivirla toda la prueba.
+        let indice_texto = indice.to_string_lossy().to_string();
+        let envs = [("GIT_INDEX_FILE", indice_texto.as_str())];
+
+        let add = run_git(tg.path(), ["add", "."], &envs, GIT_DEFAULT_TIMEOUT)
+            .await
+            .expect("add al índice temporal");
+        assert!(
+            add.status.success(),
+            "add con índice temporal falló: {}",
+            String::from_utf8_lossy(&add.stderr)
+        );
+
+        let diff = run_git(tg.path(), ["diff", "--cached"], &envs, GIT_DEFAULT_TIMEOUT)
+            .await
+            .expect("diff del índice temporal");
+        assert!(String::from_utf8_lossy(&diff.stdout).contains("b.txt"));
+
+        // El índice REAL del repo no ha sido tocado: sigue sin ficheros staged
+        let real = run_git(tg.path(), ["diff", "--cached"], &[], GIT_DEFAULT_TIMEOUT)
+            .await
+            .expect("diff del índice real");
+        assert!(
+            String::from_utf8_lossy(&real.stdout).trim().is_empty(),
+            "el índice real debe seguir vacío"
+        );
+    }
+
+    #[tokio::test]
+    async fn run_git_devuelve_el_stderr_cuando_el_comando_falla() {
+        let tg = TempGit::new("fail");
+        // rev-parse de una ref inexistente sale con error y stderr no vacío
+        let out = run_git(
+            tg.path(),
+            ["rev-parse", "--verify", "NO-REF"],
+            &[],
+            GIT_DEFAULT_TIMEOUT,
+        )
+        .await
+        .expect("el proceso corre (exit != 0 no es Err)");
+        assert!(!out.status.success());
+        assert!(
+            !String::from_utf8_lossy(&out.stderr).trim().is_empty(),
+            "stderr con la causa"
+        );
+    }
+
+    #[tokio::test]
+    async fn run_git_corta_con_timeout_simulado() {
+        // Timeout simulado determinista con un proceso lento real: la mecánica
+        // (timeout + kill_on_drop) vive en `ejecutar_con_timeout`, que es lo
+        // que usa run_git. `ping -n 100 127.0.0.1` tarda ~99 s en Windows: un
+        // plazo de 400 ms debe devolver Err "timed out" y matar el hijo
+        // INMEDIATAMENTE (el test entero no debe superar ~1 s). Nota: sin
+        // wrapper `cmd /c`: matar a cmd.exe no mataría al nieto ping.exe.
+        // (Proyecto enfocado a Windows: rundll32, rutas, etc.)
+        let mut cmd = TokioCommand::new("ping");
+        cmd.args(["-n", "100", "127.0.0.1"]);
+        cmd.kill_on_drop(true);
+
+        let resultado = ejecutar_con_timeout(cmd, Duration::from_millis(400), "ping")
+            .await
+            .expect_err("un proceso lento debe acabar en Err");
+        assert!(
+            resultado.contains("timed out") && resultado.contains("(proceso eliminado)"),
+            "mensaje de timeout esperado, obtenido: {}",
+            resultado
+        );
+    }
 }

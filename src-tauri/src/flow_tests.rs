@@ -1731,3 +1731,108 @@ fn mensaje_de_historial(fx: &Fixture, repo_path: &str) -> String {
         .map(|e| e.message.clone())
         .unwrap_or_default()
 }
+
+// ---------- 9. AUD-012: nombres de tag/rama/remoto no llegan crudos a git ----------
+
+#[tokio::test]
+async fn los_nombres_de_ref_invalidos_no_llegan_a_git() {
+    let _lock = test_lock().await;
+    let fx = fixture("aud012", false, 0, 30);
+    let repo = fx.repo.clone();
+    let repo_path = fx.repo_path();
+
+    tok_fake_token(&fx, "st-test-token-31337");
+
+    // (a) Tag hostile: "-f" (antes, sin `--`, se interpretaria como flag).
+    // El commit se crea igual (tag es best-effort, AUD-005) con el aviso.
+    fs::write(repo.join("archivo.txt"), "cambio tag\n").unwrap();
+    let r1 = confirm_commit(
+        repo_path.clone(),
+        "feat: cambio tag".into(),
+        false, // sin push: solo tag
+        false,
+        Some("-f".into()),
+        fx.state(),
+    )
+    .await
+    .expect("confirm_commit con tag invalido");
+    assert_eq!(commit_count(&repo), 2, "el commit existe");
+    assert!(
+        r1.message.contains("Tag not created: invalid tag name"),
+        "el tag invalido no debe crearse ni llamarse a git: {}",
+        r1.message
+    );
+    assert!(
+        git_ok(&repo, &["tag"]).trim().is_empty(),
+        "no debe existir ningun tag, mucho menos el nombre '-f'"
+    );
+
+    // (b) Rama del repo inválida (config.json editable a mano) con push
+    // activo: el push se salta con aviso y el remoto queda intacto.
+    let remoto = fx.tmp.path().join("remoto.git");
+    fs::create_dir_all(&remoto).unwrap();
+    git_ok(&remoto, &["init", "--bare", "-q"]);
+    git_ok(
+        &repo,
+        &["remote", "add", "origin", &remoto.to_string_lossy()],
+    );
+    {
+        let state = fx.state();
+        let mut c = state.config.lock().unwrap();
+        // Remoto válido, rama con prefijo de flag
+        c.repos[0].push_branch = "--upload-pack=C:/bin/sh".into();
+    }
+
+    fs::write(repo.join("otro.txt"), "cambio dos\n").unwrap();
+    let r2 = confirm_commit(
+        repo_path.clone(),
+        "feat: cambio dos".into(),
+        true,
+        false,
+        None,
+        fx.state(),
+    )
+    .await
+    .expect("confirm_commit con rama invalida");
+    assert!(
+        r2.message
+            .contains("Push skipped: invalid remote or branch name"),
+        "un nombre de rama inyectable no debe llegar a git push: {}",
+        r2.message
+    );
+    assert_eq!(
+        git_ok(&remoto, &["branch", "-a", "--format=%(refname:short)"]).trim(),
+        "",
+        "el remoto local no debe recibir nada con la rama hostil"
+    );
+
+    // (c) Valor corriente sigue funcionando: rama válida -> push correcto
+    {
+        let state = fx.state();
+        let mut c = state.config.lock().unwrap();
+        c.repos[0].push_branch = "main".into();
+    }
+    fs::write(repo.join("tres.txt"), "cambio tres\n").unwrap();
+    let r3 = confirm_commit(
+        repo_path.clone(),
+        "feat: cambio tres".into(),
+        true,
+        false,
+        None,
+        fx.state(),
+    )
+    .await
+    .expect("confirm_commit con rama valida");
+    assert!(
+        !r3.message.contains("Push skipped") && !r3.message.contains("Push failed"),
+        "con nombres validos el push llega: {}",
+        r3.message
+    );
+    assert_eq!(
+        git_ok(&remoto, &["log", "-1", "--pretty=%s", "main"]).trim(),
+        "feat: cambio tres",
+        "la rama main se empuja al remoto local"
+    );
+
+    clear_config_path_override();
+}

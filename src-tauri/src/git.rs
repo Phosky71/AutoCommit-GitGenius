@@ -52,6 +52,34 @@ pub fn build_authenticated_remote(url: &str, token: &str) -> Option<String> {
     Some(format!("https://{}@{}", token, host_and_path))
 }
 
+// FIX AUD-012: nombres de ref que se pasan a `git tag` / `git push` validados
+// antes de llegar a git. Además del separador `--` (el que llama siempre lo
+// añade), se rechaza de raíz lo que git no aceptaría como nombre de ref o lo
+// que podría interpretarse como opción:
+// - vacío o prefijo `-` ("-f", "--upload-pack=...")
+// - espacios y caracteres de control ("main; x", saltos de línea)
+// - "..", terminación ".lock", secuencia "@{", sufijos "/" o "."
+// - los caracteres prohibidos en refs: ~ ^ ? * [ \ :
+/// Valida un nombre de tag, rama o remoto para `git tag`/`git push`.
+/// Valores válidos: "main", "origin", "feature/xyz", "v1.2.3".
+pub fn is_valid_ref_name(name: &str) -> bool {
+    if name.is_empty() || name.starts_with('-') {
+        return false;
+    }
+    if name.contains("..") || name.contains("@{") || name.ends_with(".lock") {
+        return false;
+    }
+    for c in name.chars() {
+        if c.is_whitespace() || c.is_control() {
+            return false;
+        }
+        if matches!(c, '~' | '^' | '?' | '*' | '[' | '\\' | ':') {
+            return false;
+        }
+    }
+    !(name.ends_with('/') || name.ends_with('.'))
+}
+
 #[cfg(test)]
 mod tests {
     use super::build_authenticated_remote as b;
@@ -120,6 +148,41 @@ mod tests {
             assert!(out.starts_with("https://tokento@"), "{}", out);
             assert!(!out.contains("@usuario"), "{}", out);
             assert!(!out.contains("usuario:pass"), "{}", out);
+        }
+    }
+
+    #[test]
+    fn nombres_de_ref_validos_pasan() {
+        for valido in ["main", "origin", "feature/xyz", "v1.2.3", "release-2"] {
+            assert!(super::is_valid_ref_name(valido), "{}", valido);
+        }
+    }
+
+    #[test]
+    fn nombres_de_ref_inyectables_o_invalidos_se_rechazan() {
+        // AUD-012: los valores que las pruebas exigen explícitamente
+        for invalido in ["-f", "--upload-pack=C:\\bin\\sh", "main; x", "una rama"] {
+            assert!(!super::is_valid_ref_name(invalido), "{}", invalido);
+        }
+        // resto de nombres no válidos para refs de git
+        for invalido in [
+            "",
+            "-x",
+            "a..b",
+            "a@{b",
+            "HEAD~1",
+            "puntero^",
+            "glob*",
+            "br[acket",
+            "back\\slash",
+            "con:dos",
+            "sali.de.lock",
+            "termina/",
+            "termina.",
+            "con\nsalto",
+            "con\ttab",
+        ] {
+            assert!(!super::is_valid_ref_name(invalido), "{:?}", invalido);
         }
     }
 }
@@ -458,12 +521,19 @@ pub async fn run_commit_internal(
         if git_token.trim().is_empty() {
             // Si no hay token, avisamos en el historial pero NO fallamos el proceso
             clean_message = format!("{} (⚠️ Push skipped: Git Token required)", clean_message);
+        // FIX AUD-012: nombres inválidos no llegan a git (defensa además del
+        // separador `--`, para config.json editado a mano)
+        } else if !is_valid_ref_name(push_remote) || !is_valid_ref_name(push_branch) {
+            clean_message = format!(
+                "{} (⚠️ Push skipped: invalid remote or branch name)",
+                clean_message
+            );
         } else {
             let mut push_args = Vec::new();
             let mut target_remote = push_remote.to_string();
 
             // Usamos vec! para evitar el error [E0282]
-            let remote_args = vec!["remote", "get-url", push_remote];
+            let remote_args = vec!["remote", "get-url", "--", push_remote];
             if let Ok(out) = git_command(path).args(&remote_args).output() {
                 // (o sin .await si dejaste el síncrono)
                 let url = String::from_utf8_lossy(&out.stdout).trim().to_string();
@@ -479,6 +549,9 @@ pub async fn run_commit_internal(
 
             push_args.push("push".to_string());
             push_args.push(target_remote);
+            // FIX AUD-012: separador de fin de opciones, la rama no puede
+            // interpretarse como flag de git
+            push_args.push("--".to_string());
             push_args.push(push_branch.to_string());
 
             // Al remover el .await arreglamos el error [E0277]

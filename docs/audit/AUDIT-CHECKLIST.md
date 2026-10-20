@@ -34,7 +34,17 @@ Checklist de hallazgos de `docs/audit/AUDIT-REPORT.md` para ir marcando conforme
 
 ## Sprint 3 — Robustez/seguridad rápidos
 
-- [ ] AUD-012 Argumentos de git sin separador `--` (`commands.rs:139`, `git.rs:322-324`)
+- [x] AUD-012 Argumentos de git sin separador `--` (`commands.rs:139`, `git.rs:322-324`)
+      - FIX: `--` en `git tag`, `git remote get-url`, `git push <remote> -- <ref>`
+        (rama y tag) en git.rs y commands.rs.
+      - FIX: validación `is_valid_ref_name` (git.rs): rechaza vacío, prefijo
+        `-`, espacios/control, `..`, `@{`, `.lock`, terminales `/`/`.` y
+        `~ ^ ? * [ \ :`. Aplicada en el push del timer y de confirm_commit
+        (skip con aviso), en `add_repo`/`update_repo` (Err) y en la UI
+        (modals.js `validRefName` en `saveRepo` y en el tag de `confirmApproval`).
+      - Tests: git::tests (2, con `-f`, `--upload-pack=C:\bin\sh`, `main; x`, ...)
+        + flow_tests::los_nombres_de_ref_invalidos_no_llegan_a_git
+        (tag `-f` no se crea; rama hostil no llega al remoto; rama válida sí).
 - [ ] AUD-017 Dry run sin HEAD no incluye untracked (`git.rs:158-166`)
 - [ ] AUD-018 Errores de git sin stderr (`git.rs`, `commands.rs:124-135`)
 - [ ] AUD-019 Export CSV con datos alterados y CSV injection (`commands.rs:324-335`)

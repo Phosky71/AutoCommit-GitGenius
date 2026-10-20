@@ -184,75 +184,94 @@ pub async fn confirm_commit(
     let mut tag_created = false;
     let mut final_message = message.clone();
     if let Some(t) = &tag {
-        match git_command(&path).args(["tag", t]).output() {
-            Ok(out) if out.status.success() => tag_created = true,
-            Ok(out) => {
-                let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
-                let reason = if stderr.is_empty() {
-                    format!("git tag failed (exit code {:?})", out.status.code())
-                } else {
-                    stderr
-                };
-                final_message = format!("{} (⚠️ Tag not created: {})", final_message, reason);
-            }
-            Err(e) => {
-                final_message = format!("{} (⚠️ Tag not created: {})", final_message, e);
+        // FIX AUD-012: nombre de tag inválido no llega a git (un "-f" ya no
+        // puede interpretarse como flag; además del `--` del comando)
+        if !crate::git::is_valid_ref_name(t) {
+            final_message = format!("{} (⚠️ Tag not created: invalid tag name)", final_message);
+        } else {
+            match git_command(&path).args(["tag", "--", t]).output() {
+                Ok(out) if out.status.success() => tag_created = true,
+                Ok(out) => {
+                    let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                    let reason = if stderr.is_empty() {
+                        format!("git tag failed (exit code {:?})", out.status.code())
+                    } else {
+                        stderr
+                    };
+                    final_message = format!("{} (⚠️ Tag not created: {})", final_message, reason);
+                }
+                Err(e) => {
+                    final_message = format!("{} (⚠️ Tag not created: {})", final_message, e);
+                }
             }
         }
     }
 
     // Push (Con el Token obligatorio inyectado)
     if push_enabled {
-        let mut push_args = Vec::new();
-        let mut target_remote = push_remote.clone();
-
-        // Usamos vec! para evitar el error [E0282] de tipos en el array
-        let remote_args = vec!["remote", "get-url", &push_remote];
-        if let Ok(out) = git_command(&path).args(&remote_args).output() {
-            let url = String::from_utf8_lossy(&out.stdout).trim().to_string();
-            // FIX AUD-006: misma construcción de URL con token que el timer
-            // (builder único en git.rs). El replacen anterior dejaba remotos
-            // con credenciales previas como "https://token@usuario@host/..."
-            // y el push manual fallaba pese a un token válido.
-            if let Some(con_token) = crate::git::build_authenticated_remote(&url, &git_token) {
-                target_remote = con_token;
-                push_args.push("-c".to_string());
-                push_args.push("credential.helper=".to_string());
-            }
-        }
-
-        push_args.push("push".to_string());
-        push_args.push(target_remote.clone());
-
-        // Hacemos el push de la rama
-        let mut branch_args = push_args.clone();
-        branch_args.push(push_branch.clone());
-
-        let push_status = git_command(&path)
-            .args(&branch_args)
-            .status()
-            .map_err(|e| format!("Git push error: {}", e))?;
-
-        if !push_status.success() {
+        // FIX AUD-012: nombres de remote/rama inválidos (config.json editable a
+        // mano) no llegan a git; los mensajes ya validados en la UI pasan igual
+        if !crate::git::is_valid_ref_name(&push_remote)
+            || !crate::git::is_valid_ref_name(&push_branch)
+        {
             final_message = format!(
-                "{} (⚠️ Push failed: Check Token permissions)",
+                "{} (⚠️ Push skipped: invalid remote or branch name)",
                 final_message
             );
-        } else if tag_created {
-            // FIX AUD-005: solo se intenta el push del tag si su creación
-            // funcionó (la rama ya se pudo empujar)
-            if let Some(t) = &tag {
-                // Hacemos el push del tag
-                let mut tag_args = push_args.clone();
-                tag_args.push(t.clone());
+        } else {
+            let mut push_args = Vec::new();
+            let mut target_remote = push_remote.clone();
 
-                let push_tag_status = git_command(&path)
-                    .args(&tag_args)
-                    .status()
-                    .map_err(|e| format!("Git push tag error: {}", e))?;
+            // Usamos vec! para evitar el error [E0282] de tipos en el array
+            let remote_args = vec!["remote", "get-url", "--", &push_remote];
+            if let Ok(out) = git_command(&path).args(&remote_args).output() {
+                let url = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                // FIX AUD-006: misma construcción de URL con token que el timer
+                // (builder único en git.rs). El replacen anterior dejaba remotos
+                // con credenciales previas como "https://token@usuario@host/..."
+                // y el push manual fallaba pese a un token válido.
+                if let Some(con_token) = crate::git::build_authenticated_remote(&url, &git_token) {
+                    target_remote = con_token;
+                    push_args.push("-c".to_string());
+                    push_args.push("credential.helper=".to_string());
+                }
+            }
 
-                if !push_tag_status.success() {
-                    final_message = format!("{} (⚠️ Tag push failed)", final_message);
+            push_args.push("push".to_string());
+            push_args.push(target_remote.clone());
+
+            // Hacemos el push de la rama (FIX AUD-012: `--` antes del nombre)
+            let mut branch_args = push_args.clone();
+            branch_args.push("--".to_string());
+            branch_args.push(push_branch.clone());
+
+            let push_status = git_command(&path)
+                .args(&branch_args)
+                .status()
+                .map_err(|e| format!("Git push error: {}", e))?;
+
+            if !push_status.success() {
+                final_message = format!(
+                    "{} (⚠️ Push failed: Check Token permissions)",
+                    final_message
+                );
+            } else if tag_created {
+                // FIX AUD-005: solo se intenta el push del tag si su creación
+                // funcionó (la rama ya se pudo empujar)
+                if let Some(t) = &tag {
+                    // Hacemos el push del tag (FIX AUD-012: `--` antes del nombre)
+                    let mut tag_args = push_args.clone();
+                    tag_args.push("--".to_string());
+                    tag_args.push(t.clone());
+
+                    let push_tag_status = git_command(&path)
+                        .args(&tag_args)
+                        .status()
+                        .map_err(|e| format!("Git push tag error: {}", e))?;
+
+                    if !push_tag_status.success() {
+                        final_message = format!("{} (⚠️ Tag push failed)", final_message);
+                    }
                 }
             }
         }
@@ -565,9 +584,23 @@ pub async fn clear_commit_history(state: State<'_, AppState>) -> Result<()> {
 
 #[tauri::command]
 pub async fn add_repo(repo: RepoEntry, state: State<'_, AppState>) -> Result<()> {
+    // FIX AUD-012: remoto y rama se pasan a `git push`; se validan al guardar
+    // (la UI ya valida, pero el config.json es editable a mano)
+    validar_nombres_ref_del_repo(&repo)?;
     let mut c = state.config.lock().map_err(|e| e.to_string())?;
     c.repos.push(repo);
     persist_config(&c)?;
+    Ok(())
+}
+
+/// FIX AUD-012: validación común de push_remote/push_branch (difieren solo en
+/// el mensaje; usa las mismas reglas que la UI).
+fn validar_nombres_ref_del_repo(repo: &RepoEntry) -> Result<()> {
+    if !crate::git::is_valid_ref_name(&repo.push_remote)
+        || !crate::git::is_valid_ref_name(&repo.push_branch)
+    {
+        return Err("Invalid git remote or branch name: a ref cannot be empty, start with '-', contain spaces, \"..\" or characters like ~ ^ ? * [ \\ : .".to_string());
+    }
     Ok(())
 }
 
@@ -581,6 +614,8 @@ pub async fn remove_repo(id: String, state: State<'_, AppState>) -> Result<()> {
 
 #[tauri::command]
 pub async fn update_repo(repo: RepoEntry, state: State<'_, AppState>) -> Result<()> {
+    // FIX AUD-012: misma validación que en add_repo
+    validar_nombres_ref_del_repo(&repo)?;
     let mut c = state.config.lock().map_err(|e| e.to_string())?;
     if let Some(r) = c.repos.iter_mut().find(|r| r.id == repo.id) {
         let old_time = r.last_commit_time;

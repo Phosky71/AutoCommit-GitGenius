@@ -3,7 +3,10 @@ use std::process::Command;
 #[cfg(target_os = "windows")]
 use std::os::windows::process::CommandExt;
 
-use crate::config::{CommitResult, DiffStatsPublic, LlmProvider, PendingCommit, Result, SmartMode};
+use crate::config::{
+    sanitize_timestamp, CommitResult, DiffStatsPublic, LlmProvider, PendingCommit, Result,
+    SmartMode,
+};
 use crate::llm::call_llm;
 
 // ---------- HELPER PARA OCULTAR VENTANA DE CONSOLA EN WINDOWS ----------
@@ -134,6 +137,13 @@ pub async fn run_commit_internal(
     git_token: &str,
 ) -> Result<CommitResult> {
     use crate::config::now_unix;
+
+    // FIX AUD-016: sanitize centralizado de la marca de tiempo para TODAS las
+    // comprobaciones de cooldown de esta función (la inicial y la previa al
+    // commit). Un timestamp futuro (reloj adelantado, edición manual del
+    // config) saturaba elapsed()=0 en ambas y bloqueaba los commits del camino
+    // manual de forma permanente, sin pista de causa.
+    let last_commit_time = sanitize_timestamp(last_commit_time);
 
     // Cooldown check
     if !dry_run && cooldown_minutes > 0 {

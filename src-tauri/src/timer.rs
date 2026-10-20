@@ -161,7 +161,9 @@ pub async fn timer_tick<R: tauri::Runtime>(
             continue;
         }
         let trigger_mode = fresh_repo.trigger_mode.clone();
-        let safe_last_commit = sanitize_timestamp(fresh_repo.last_commit_time);
+        // FIX AUD-016: el sanitize se centraliza dentro de run_commit_internal
+        // (cubre commit manual y timer); aquí se pasa el valor crudo.
+        let safe_last_commit = fresh_repo.last_commit_time;
 
         // --- NUEVO: AI SMART TRIGGER LOGIC ---
         if trigger_mode == "ai" {

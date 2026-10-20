@@ -575,6 +575,40 @@ async fn el_cooldown_bloquea_dentro_de_la_ventana_y_permite_el_commit_al_vencer(
 }
 
 #[tokio::test]
+async fn un_timestamp_futuro_no_bloquea_los_commits_manuales_con_cooldown() {
+    // Regresión AUD-016: un last_commit_time futuro (reloj adelantado o
+    // edición manual del config) provocaba saturating_sub()=0 y un
+    // "Cooldown active" permanente en el commit manual, sin pista de causa.
+    let _lock = test_lock().await;
+    let fx = fixture("cooldown-futuro", false, 5, 30);
+    let repo = fx.repo.clone();
+    let repo_path = fx.repo_path();
+
+    fs::write(repo.join("cambio.txt"), "hola\n").unwrap();
+    {
+        let state = fx.state();
+        let mut c = state.config.lock().unwrap();
+        c.repos[0].last_commit_time = crate::config::now_unix() + 3_600; // 1 h en el futuro
+    }
+
+    // El comando manual NO puede quedar bloqueado por el timestamp corrupto
+    let r = run_commit(repo_path.clone(), fx.state()).await;
+    let resultado = r.expect("run_commit no debe fallar");
+    assert!(
+        !resultado.message.starts_with("Cooldown"),
+        "el timestamp futuro no debe bloquear el commit manual: {}",
+        resultado.message
+    );
+    assert_eq!(
+        commit_count(&repo),
+        2,
+        "el commit manual debe haberse creado pese al timestamp futuro"
+    );
+
+    clear_config_path_override();
+}
+
+#[tokio::test]
 async fn el_timer_relee_el_cooldown_fresco_tras_adquirir_el_slot() {
     // Regresión: el snapshot de repos del inicio del tick puede quedar
     // obsoleto si otro flujo (p. ej. un commit manual) actualiza el repo

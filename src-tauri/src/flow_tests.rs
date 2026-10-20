@@ -14,10 +14,10 @@ use std::time::Duration;
 
 use tauri::Manager;
 
-use crate::commands::{cancel_pending, confirm_commit, run_commit};
+use crate::commands::{cancel_pending, confirm_commit, run_commit, save_settings};
 use crate::config::{
     clear_config_path_override, set_config_path_override, set_pending_approval, AppState,
-    LlmProvider, RepoEntry, SmartMode,
+    CommitHistoryEntry, LlmProvider, RepoEntry, SmartMode,
 };
 use crate::git::{git_command, run_commit_internal};
 use crate::timer::{should_process_repo, tick_params_from_config, timer_tick, TickParams};
@@ -854,6 +854,114 @@ async fn un_tag_duplicado_no_aborta_el_commit_el_push_ni_el_historial() {
             c.commit_history[1].message
         );
     }
+
+    clear_config_path_override();
+}
+
+// ---------- 5. AUD-010: guardar ajustes no pisa el estado del timer ----------
+
+#[tokio::test]
+async fn save_settings_no_sobrescribe_el_estado_del_timer() {
+    let _lock = test_lock().await;
+    let fx = fixture("aud010", false, 0, 30);
+    let repo_path = fx.repo_path();
+    let config_path = fx.tmp.path().join("config").join("config.json");
+
+    let state = fx.state();
+
+    // Estado que deja el timer gestionando este repo (y un historial previo)
+    {
+        let mut c = state.config.lock().unwrap();
+        c.repos[0].last_commit_time = crate::config::now_unix() - 120;
+        c.repos[0].pending_approval = true;
+        c.repos[0].last_checked_diff_hash = 0x00A5_A5A5_A5A5_A5A5;
+        c.llm_api_key = "clave-existente".to_string();
+        c.commit_history.push(CommitHistoryEntry {
+            timestamp: crate::config::now_unix() - 60,
+            repo_path: repo_path.clone(),
+            message: "commit previo".into(),
+            used_llm: false,
+            files_changed: 2,
+            insertions: 10,
+            deletions: 3,
+            estimated_tokens: 104,
+        });
+    }
+    let (last_commit_time, hash) = {
+        let c = state.config.lock().unwrap();
+        (
+            c.repos[0].last_commit_time,
+            c.repos[0].last_checked_diff_hash,
+        )
+    };
+
+    // Guardar ajustes desde la ventana de Settings (parche, no snapshot)
+    save_settings(
+        Some(LlmProvider::Ollama),
+        Some("http://localhost:11434/v1".into()),
+        Some("llama3.2".into()),
+        None, // llm_api_key: None = conservar la clave guardada
+        Some(SmartMode::Always),
+        Some(15),
+        Some(true),
+        Some("token-nuevo".into()),
+        Some("light".into()),
+        state.clone(),
+    )
+    .await
+    .expect("save_settings");
+
+    {
+        let c = state.config.lock().unwrap();
+        // Los ajustes sí se aplican
+        assert_eq!(c.provider, LlmProvider::Ollama);
+        assert_eq!(c.llm_base_url, "http://localhost:11434/v1");
+        assert_eq!(c.llm_model_name, "llama3.2");
+        assert_eq!(c.smart_mode, SmartMode::Always);
+        assert_eq!(c.smart_threshold_lines, 15);
+        assert!(c.human_in_the_loop);
+        assert_eq!(c.git_token, "token-nuevo");
+        assert_eq!(c.theme, "light");
+        assert_eq!(
+            c.llm_api_key, "clave-existente",
+            "api_key con None se conserva"
+        );
+
+        // El estado del timer NO se toca (regresión de AUD-010)
+        assert_eq!(c.repos.len(), 1, "repos no debe desaparecer");
+        assert_eq!(
+            c.repos[0].last_commit_time, last_commit_time,
+            "last_commit_time inmediatamente tras salvar; el anterior se reseteaba"
+        );
+        assert!(c.repos[0].pending_approval, "pending_approval se conserva");
+        assert_eq!(
+            c.repos[0].last_checked_diff_hash, hash,
+            "last_checked_diff_hash se conserva"
+        );
+
+        // El historial tampoco
+        assert_eq!(c.commit_history.len(), 1, "historial intacto");
+        assert_eq!(c.commit_history[0].message, "commit previo");
+    }
+
+    // En el config persistido también queda el estado del timer (no el viejo)
+    let json = fs::read_to_string(&config_path).expect("config persistido");
+    assert!(
+        json.contains(&format!("\"last_commit_time\": {}", last_commit_time)),
+        "el config persistido debe conservar el last_commit_time del timer"
+    );
+    assert!(
+        json.contains("\"pending_approval\": true"),
+        "el config persistido debe conservar pending_approval"
+    );
+    assert!(
+        json.contains("\"message\": \"commit previo\""),
+        "el config persistido debe conservar el historial"
+    );
+    assert!(
+        !json.contains("\"provider\": \"lm_studio\""),
+        "el provider debe haberse actualizado en el persistido"
+    );
 
     clear_config_path_override();
 }

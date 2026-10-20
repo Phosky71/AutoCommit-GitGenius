@@ -3,7 +3,7 @@ use tauri::State;
 
 use crate::config::{
     get_config_path, mask_api_key, now_unix, persist_config, push_history, AppConfig, AppState,
-    CommitHistoryEntry, CommitResult, DiffStatsPublic, LlmProvider, RepoEntry, Result,
+    CommitHistoryEntry, CommitResult, DiffStatsPublic, LlmProvider, RepoEntry, Result, SmartMode,
 };
 use crate::git::{analyze_diff, git_command, run_commit_internal};
 use crate::llm::call_llm;
@@ -350,6 +350,66 @@ pub async fn dry_run_commit(path: String, state: State<'_, AppState>) -> Result<
     .await
 }
 
+/// FIX AUD-010: guarda SOLO los campos de ajustes generales enviados desde la
+/// UI, bajo un único lock. Nunca toca `repos` (estado gestionado por el timer:
+/// `last_commit_time`, `last_checked_diff_hash`, `pending_approval`) ni
+/// `commit_history` ni `last_successful_commit`, por lo que guardar ajustes
+/// desde la ventana de Settings ya no puede revertir el trabajo del timer.
+/// Un argumento `None` conserva el valor actual.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)] // firma plana exigida por los args de invoke de Tauri
+pub async fn save_settings(
+    provider: Option<LlmProvider>,
+    llm_base_url: Option<String>,
+    llm_model_name: Option<String>,
+    llm_api_key: Option<String>,
+    smart_mode: Option<SmartMode>,
+    smart_threshold_lines: Option<u64>,
+    human_in_the_loop: Option<bool>,
+    git_token: Option<String>,
+    theme: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<()> {
+    {
+        let mut c = state.config.lock().map_err(|e| e.to_string())?;
+        if let Some(v) = provider {
+            c.provider = v;
+        }
+        if let Some(v) = llm_base_url {
+            c.llm_base_url = v;
+        }
+        if let Some(v) = llm_model_name {
+            c.llm_model_name = v;
+        }
+        if let Some(v) = llm_api_key {
+            c.llm_api_key = v;
+        }
+        if let Some(v) = smart_mode {
+            c.smart_mode = v;
+        }
+        if let Some(v) = smart_threshold_lines {
+            c.smart_threshold_lines = v;
+        }
+        if let Some(v) = human_in_the_loop {
+            c.human_in_the_loop = v;
+        }
+        if let Some(v) = git_token {
+            c.git_token = v;
+        }
+        if let Some(v) = theme {
+            c.theme = v;
+        }
+        persist_config(&c)?;
+    }
+    Ok(())
+}
+
+/// Deprecado en favor de `save_settings`: sobrescribe el `AppConfig` íntegro
+/// con el snapshot que envíe el frontend, incluyendo `repos` (estado gestionado
+/// por el timer). Conservado por retrocompatibilidad con clientes antiguos.
+#[deprecated(
+    note = "use save_settings: save_config overwrites the whole AppConfig, including timer-managed repo state"
+)]
 #[tauri::command]
 pub async fn save_config(config: AppConfig, state: State<'_, AppState>) -> Result<()> {
     let mut app_config = state.config.lock().map_err(|e| e.to_string())?;

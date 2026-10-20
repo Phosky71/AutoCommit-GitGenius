@@ -13,6 +13,7 @@ use commands::*;
 use config::AppState;
 use timer::{start_auto_commit, stop_auto_commit};
 
+#[allow(deprecated)] // save_config sigue registrado solo por retrocompatibilidad (AUD-010)
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -22,6 +23,7 @@ fn main() {
             dry_run_commit,
             confirm_commit,
             cancel_pending,
+            save_settings,
             save_config,
             get_config,
             load_config_from_file,

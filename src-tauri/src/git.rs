@@ -1358,15 +1358,19 @@ mod stderr_redact_tests {
     fn token_que_cruza_el_limite_de_500_bytes_no_deja_restos() {
         // El token empieza en el byte 495 y termina pasados los 500: si se
         // truncara antes de redactar, quedaría un prefijo visible.
-        let token = "tok-1234567890-abcdefghijklmnop";
+        let token = "ghp_QzX7mK2vN9aR4tW8";
         let body = format!("{}{} cola", "x".repeat(495), token);
         let out = stderr_resumen(&salida_con_stderr(&body), token);
         assert!(out.len() <= 500, "stderr truncado: {}", out.len());
-        assert!(!out.contains(&token[..8]), "prefijo filtrado: {}", out);
-        assert!(
-            !out.contains(&token[token.len() - 8..]),
-            "sufijo filtrado: {}",
-            out
-        );
+        // Ningún fragmento del token de 4 o más caracteres puede sobrevivir.
+        for start in 0..token.len() {
+            for end in (start + 4)..=token.len() {
+                let fragment = &token[start..end];
+                assert!(
+                    !out.contains(fragment),
+                    "fragmento del token visible {fragment:?}: {out:?}"
+                );
+            }
+        }
     }
 }

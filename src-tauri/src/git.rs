@@ -405,8 +405,8 @@ const STDERR_MAX_BYTES: usize = 500;
 pub(crate) fn stderr_resumen(out: &Output, git_token: &str) -> String {
     let binding = String::from_utf8_lossy(&out.stderr);
     let raw = binding.trim();
-    let truncado = crate::utils_diff::truncate_at_char_boundary(raw, STDERR_MAX_BYTES);
-    redact_git_stderr(truncado, git_token)
+    let redactado = redact_git_stderr(raw, git_token);
+    crate::utils_diff::truncate_at_char_boundary(&redactado, STDERR_MAX_BYTES)
 }
 
 /// Enmascara, en un texto de error de git, toda URL con credenciales
@@ -1375,6 +1375,22 @@ mod stderr_redact_tests {
         assert!(
             out.starts_with("x".repeat(495).as_str()),
             "contenido conservado"
+        );
+    }
+
+    #[test]
+    fn token_que_cruza_el_limite_de_500_bytes_no_deja_restos() {
+        // El token empieza en el byte 495 y termina pasados los 500: si se
+        // truncara antes de redactar, quedaría un prefijo visible.
+        let token = "tok-1234567890-abcdefghijklmnop";
+        let body = format!("{}{} cola", "x".repeat(495), token);
+        let out = stderr_resumen(&salida_con_stderr(&body), token);
+        assert!(out.len() <= 500, "stderr truncado: {}", out.len());
+        assert!(!out.contains(&token[..8]), "prefijo filtrado: {}", out);
+        assert!(
+            !out.contains(&token[token.len() - 8..]),
+            "sufijo filtrado: {}",
+            out
         );
     }
 }

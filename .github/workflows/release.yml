@@ -31,8 +31,7 @@ jobs:
           node-version: '20'
 
       - name: Install frontend dependencies
-        # IMPORTANTE: Cambia "npm install" por "yarn install" o "pnpm install" si usas otro gestor.
-        run: npm install
+        run: npm ci
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable

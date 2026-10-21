@@ -60,13 +60,13 @@ AutoCommit-GitGenius/
 
 - Mensajes de commit según **Conventional Commits** (la app exige ese formato al LLM en su propio prompt, `llm.rs::SYSTEM_PROMPT`).
 - Documentación interna del proyecto en **español** (`docs/`, TODOLIST). El README es bilingüe (EN/ES) por ser proyecto público open source.
-- Tests: no hay suite de tests; la verificación es manual (`npm run dev` + dry run).
+- Tests: suite Rust en `src-tauri` (`cargo test --locked`, 90 tests); la UI se verifica manualmente con `npm run dev` y dry run.
 - Config local de desarrollo: la app crea/lee `%APPDATA%\auto-commit-app\config.json` — al probar conviene revisar ese archivo si algo no persiste como se espera.
 
 ## Rama y flujo
 
 - Rama principal: `master` (emparejada con `origin/master`, remoto GitHub `Phosky71/AutoCommit-GitGenius`).
-- No existe CI de PR; el release se dispara únicamente por tags.
+- CI de PR en `.github/workflows/ci.yml` (ver sección CI); el release se dispara únicamente por tags.
 
 ## CI
 

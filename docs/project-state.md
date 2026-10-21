@@ -19,7 +19,7 @@ Aplicación de escritorio (Tauri v2 + Rust + frontend HTML/CSS/JS) que automatiz
 ## Cambios recientes
 
 - **Modos de disparo por repositorio (`trigger_mode`)**: cada repo puede usar `interval` (por tiempo) o `ai` (smart trigger: el LLM evalúa el diff y decide si el trabajo está "listo" para commitear; se guarda un hash del diff para no reevaluar el mismo diff y ahorrar tokens). Ver `src-tauri/src/timer.rs` y `src-tauri/src/llm.rs::ask_llm_if_ready`.
-- **Git token para push silencioso** (`git_token` en `AppConfig`): si el push está habilitado y no hay token configurado, la ejecución del commit se corta antes de intentar el push. El token se inyecta en la URL del remote (`https://<token>@...`) para bypasear el credential helper. Ver `commands.rs` y `git.rs`.
+- **Git token para push silencioso** (`git_token` en `AppConfig`): si el push está habilitado y no hay token configurado, la ejecución del commit se corta antes de intentar el push. El token se pasa al proceso Git mediante `GIT_CONFIG_*` (`http.<host>.extraHeader`); el push usa el NOMBRE del remoto y la URL resuelta solo se sanea para calcular el ámbito del header. Las credenciales embebidas en la URL se ignoran. Ver `commands.rs` y `git.rs`.
 - **Reordenación de repositorios** en la UI con drag & drop, botones de orden y "pinning" (`pinned` en `RepoEntry`).
 - **Frontend modularizado**: la lógica de UI se dividió de un único `main.js` monolítico en módulos (`api.js`, `dom.js`, `main.js`, `modals.js`, `repos.js`, `settings.js`, `history.js`).
 - Icono de aplicación añadido (pack completo en `src-tauri/icons/`, incluidos iOS/Android generados por Tauri).
@@ -33,9 +33,9 @@ Aplicación de escritorio (Tauri v2 + Rust + frontend HTML/CSS/JS) que automatiz
 ## Restricciones y puntos delicados
 
 - **Compatibilidad hacia atrás del `config.json`**: los campos nuevos (`git_token`, `trigger_mode`, `pinned`, `timer_enabled`, `theme`) llevan `#[serde(default)]` o default functions; si añades campos nuevos a `AppConfig`/`RepoEntry`, sigue la misma pauta para que config antiguos sigan cargando.
-- **Persistencia atómica**: `persist_config` escribe primero a `config.json.tmp` y luego hace `rename` — no cambiar a escritura directa.
+- **Persistencia atómica**: `persist_config` escribe primero a `config.tmp` (extensión `.tmp` sobre `config.json`) y luego hace `rename` — no cambiar a escritura directa.
 - **API keys y `git_token` en texto plano** en `%APPDATA%\auto-commit-app\config.json`. Es una decisión asumida y documentada en el README; no copiar el contenido del config a ningún sitio.
-- El historial (`commit_history`) se trunca a 1000 entradas en `push_history`.
+- El historial (`commit_history`) se trunca a 1000 entradas en `apply_history_entry`.
 - `smart` y `ai` gastan tokens del proveedor configurado; `ask_llm_if_ready` trunca el diff de entrada deliberadamente.
 
 ## Próximos pasos naturales

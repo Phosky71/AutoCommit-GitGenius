@@ -33,7 +33,7 @@ Aplicación de escritorio Tauri v2 con backend en Rust y frontend web (HTML/CSS/
 
 ### Estado y concurrencia
 
-- `AppState { config: Arc<Mutex<AppConfig>>, timer_running: Arc<Mutex<bool>> }` — todo el estado (config global, repos, historial) vive en un `AppConfig` compartido y se persiste en un único JSON.
+- `AppState { config: Arc<Mutex<AppConfig>>, timer_running: Arc<Mutex<bool>>, in_flight: Arc<Mutex<InFlightMap>> }` — todo el estado (config global, repos, historial) vive en un `AppConfig` compartido y se persiste en un único JSON. `in_flight` es el mapa `path → lock` por repositorio que serializa el timer y el commit manual (AUD-008).
 - El timer corre como tarea de Tokio spawned por `tauri::async_runtime`; se comunica con la UI mediante eventos (`commit-status`, `commit-error`) y trae la ventana al frente cuando hay aprobación pendiente (Human-in-the-Loop).
 
 ### Flujo de commit automático
@@ -42,7 +42,7 @@ Aplicación de escritorio Tauri v2 con backend en Rust y frontend web (HTML/CSS/
 2. Si `trigger_mode == "ai"`: se hace stage, se calcula el hash del diff; si es idéntico a `last_checked_diff_hash` se omite (ahorro de tokens); si no, `ask_llm_if_ready` pregunta al LLM si el diff justifica un commit y aborta el ciclo si responde que no.
 3. `run_commit_internal` (en `git.rs`): `git add .` → `git diff --cached` → estadísticas del diff → decisión de LLM según `SmartMode` (`always`/`smart` con umbral de líneas/`never` con heurística) → saneo del mensaje → prefijo de repo.
 4. Si Human-in-the-Loop está activo, el pipeline devuelve un `PendingCommit` (mensaje editable, preview del diff, archivos cambiados) y detiene el flujo; el commit solo ocurre cuando el usuario confirma en la UI.
-5. Commit `git commit -m`; si el repo/commit tiene push habilitado, el remote se inyecta con el `git_token` (`https://<token>@host/...`) para conseguir push silencioso sin credential helper. Sin token configurado no se intenta el push.
+5. Commit `git commit -m`; si el repo/commit tiene push habilitado, se ejecuta `git push <remote> -- <branch>` usando el NOMBRE del remoto: el `git_token` viaja por `GIT_CONFIG_*` (`http.<host>.extraHeader`) y la URL resuelta solo se sanea para calcular el ámbito del header. Las credenciales embebidas en la URL se ignoran. Sin token configurado no se intenta el push.
 6. El resultado se registra en `commit_history` (máximo 1000 entradas) y se persiste.
 
 ### Fallback de resiliencia
@@ -83,4 +83,4 @@ La escritura es atómica (tmp + rename) y los campos añadidos con posterioridad
 
 - Las API keys y el token de Git se almacenan **en texto plano** en el config local; es una decisión documentada para un app de escritorio local-first.
 - `tauri.conf.json` define una CSP mínima (`default-src 'self'`, sin `unsafe-eval`); la feature `devtools` solo está disponible en builds de debug. Capabilities de Tauri v2 restringidas en `src-tauri/capabilities/default.json`.
-- El token Git ya no se inyecta en la URL del remote: se pasa al proceso hijo mediante `GIT_CONFIG_COUNT/KEY/VALUE` (`http.<host>.extraHeader` con `Authorization: Basic ...`), por lo que no aparece en argv ni en `.git/config`. El header se acota al host (y puerto) del remoto. Se preservan entradas `GIT_CONFIG_*` preexistentes. Requiere Git >= 2.31 (verificado en tiempo de ejecución con `git --version`); si no se cumple, el push falla con un error claro y no hay fallback a la URL con token. La redacción de stderr (`redact_git_stderr`) sigue activa como segunda barrera, incluida la forma base64 del token. Limitación: el token sigue presente en el entorno del proceso `git` y puede ser leído por sus hooks.
+- El token Git ya no se inyecta en la URL del remote: el push usa el NOMBRE del remoto y el token se pasa al proceso hijo mediante `GIT_CONFIG_COUNT/KEY/VALUE` (`http.<host>.extraHeader` con `Authorization: Basic ...`), por lo que no aparece en argv ni en `.git/config`. El header se acota al host (y puerto) del remoto. Se preservan entradas `GIT_CONFIG_*` preexistentes. Requiere Git >= 2.31 (verificado en tiempo de ejecución con `git --version`); si no se cumple, el push falla con un error claro y no hay fallback a la URL con token. La redacción de stderr (`redact_git_stderr`) sigue activa como segunda barrera, incluida la forma base64 del token. Limitación: el token sigue presente en el entorno del proceso `git` y puede ser leído por sus hooks.

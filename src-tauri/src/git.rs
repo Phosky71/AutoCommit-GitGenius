@@ -674,8 +674,10 @@ pub async fn run_commit_internal(
             }
 
             if remote_url_has_embedded_credentials(&remote_url) {
+                // La app no usa la URL en argv/logs, pero `git push <nombre>`
+                // sigue leyendo `.git/config`: el token embebido NO se ignora.
                 clean_message = format!(
-                    "{} (⚠️ Remote contains embedded credentials; they are ignored)",
+                    "{} (⚠️ Remote URL has embedded credentials; they are NOT ignored: the app keeps them out of argv/logs, but git can still use the credentials stored in .git/config on push. Run `git remote set-url <remote> https://host/path.git` and revoke the old token.)",
                     clean_message
                 );
             }

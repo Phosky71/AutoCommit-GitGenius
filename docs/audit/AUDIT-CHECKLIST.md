@@ -180,4 +180,3 @@ Suite: `cargo test` → 25 tests (16 previos + 9 de flujo).
   segunda comprobación no puede rechazar por sí sola; la protección efectiva
   frente a commits solapados la aporta el slot por repositorio (verificado
   automatizadamente).
-

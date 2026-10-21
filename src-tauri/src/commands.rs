@@ -5,7 +5,7 @@ use crate::config::{
     DiffStatsPublic, LlmProvider, RepoEntry, Result, SmartMode,
 };
 use crate::git::{
-    analyze_diff, git_command, run_commit_internal, run_git, GIT_DEFAULT_TIMEOUT, GIT_PUSH_TIMEOUT,
+    analyze_diff, run_commit_internal, run_git, GIT_DEFAULT_TIMEOUT, GIT_PUSH_TIMEOUT,
 };
 use crate::llm::call_llm;
 
@@ -242,7 +242,7 @@ pub async fn confirm_commit(
                 "{} (⚠️ Push skipped: invalid remote or branch name)",
                 final_message
             );
-        } else if !crate::git::supports_git_config_env() {
+        } else if !crate::git::supports_git_config_env().await {
             final_message = format!(
                 "{} (⚠️ Push failed: Git >= 2.31 is required for secure credential passing)",
                 final_message
@@ -400,7 +400,7 @@ pub async fn cancel_pending(path: String, state: State<'_, AppState>) -> Result<
 
     if trigger_mode == "ai" {
         // `git reset` (mixed): deshace el stage sin borrar cambios del working tree
-        let _ = git_command(&path).args(["reset"]).status();
+        let _ = run_git(&path, ["reset"], &[], GIT_DEFAULT_TIMEOUT).await;
     }
 
     Ok(())
@@ -602,11 +602,15 @@ pub async fn get_diff_preview(path: String, state: State<'_, AppState>) -> Resul
         .map_err(|e| e.to_string())?
         .smart_threshold_lines;
 
-    let has_head = git_command(&path)
-        .args(["rev-parse", "--verify", "HEAD"])
-        .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false);
+    let has_head = run_git(
+        &path,
+        ["rev-parse", "--verify", "HEAD"],
+        &[],
+        GIT_DEFAULT_TIMEOUT,
+    )
+    .await
+    .map(|o| o.status.success())
+    .unwrap_or(false);
 
     let args = if has_head {
         vec!["diff", "HEAD"]
@@ -614,9 +618,8 @@ pub async fn get_diff_preview(path: String, state: State<'_, AppState>) -> Resul
         vec!["diff"]
     };
 
-    let out = git_command(&path)
-        .args(&args)
-        .output()
+    let out = run_git(&path, &args, &[], GIT_DEFAULT_TIMEOUT)
+        .await
         .map_err(|e| format!("Git diff error: {}", e))?;
 
     let diff_str = String::from_utf8_lossy(&out.stdout);

@@ -1,5 +1,7 @@
 use std::ffi::OsStr;
-use std::process::{Command, Output};
+use std::process::Output;
+#[cfg(test)]
+use std::process::Command;
 use std::time::Duration;
 
 #[cfg(target_os = "windows")]
@@ -14,6 +16,7 @@ use crate::config::{
 use crate::llm::call_llm;
 
 // ---------- HELPER PARA OCULTAR VENTANA DE CONSOLA EN WINDOWS ----------
+#[cfg(test)]
 pub fn git_command(path: &str) -> Command {
     let mut cmd = Command::new("git");
     cmd.current_dir(path);
@@ -754,7 +757,7 @@ pub async fn run_commit_internal(
                 "{} (⚠️ Push skipped: invalid remote or branch name)",
                 clean_message
             );
-        } else if !crate::git::supports_git_config_env() {
+        } else if !crate::git::supports_git_config_env().await {
             clean_message = format!(
                 "{} (⚠️ Push failed: Git >= 2.31 is required for secure credential passing)",
                 clean_message
@@ -921,10 +924,9 @@ pub fn parse_git_config_count() -> Result<usize> {
 }
 
 /// Parsea `git --version` y devuelve (major, minor, patch) si es posible.
-pub fn git_version() -> Option<(u32, u32, u32)> {
-    let out = std::process::Command::new("git")
-        .arg("--version")
-        .output()
+pub async fn git_version() -> Option<(u32, u32, u32)> {
+    let out = run_git(".", ["--version"], &[], GIT_DEFAULT_TIMEOUT)
+        .await
         .ok()?;
     let text = String::from_utf8_lossy(&out.stdout);
     let after = text.split("version").nth(1)?.trim();
@@ -945,8 +947,8 @@ pub fn git_version() -> Option<(u32, u32, u32)> {
 }
 
 /// GIT_CONFIG_COUNT/KEY/VALUE (http.extraHeader) requiere Git >= 2.31.
-pub fn supports_git_config_env() -> bool {
-    match git_version() {
+pub async fn supports_git_config_env() -> bool {
+    match git_version().await {
         Some((maj, min, _)) => maj > 2 || (maj == 2 && min >= 31),
         None => false,
     }

@@ -4,8 +4,6 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>AutoCommit</title>
-    <link rel="preconnect" href="https://api.fontshare.com">
-    <link href="https://api.fontshare.com/v2/css?f[]=satoshi@400,500,600,700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -109,15 +107,19 @@
                             <div class="form-group">
                                 <label class="form-label" for="cfg-provider">Provider</label>
                                 <select id="cfg-provider" class="form-select">
-                                    <option value="lmstudio">LM Studio (local)</option>
+                                    <!-- FIX AUD-014: mismas variantes y orden que el enum
+                                         LlmProvider de src-tauri/src/config.rs (snake_case) -->
+                                    <option value="lm_studio">LM Studio (local)</option>
                                     <option value="ollama">Ollama (local)</option>
-                                    <option value="openai">OpenAI</option>
-                                    <option value="anthropic">Anthropic</option>
-                                    <option value="gemini">Google Gemini</option>
-                                    <option value="openrouter">OpenRouter</option>
-                                    <option value="groq">Groq</option>
-                                    <option value="mistral">Mistral</option>
+                                    <option value="local_ai">LocalAI (local)</option>
                                     <option value="custom">Custom OpenAI-compatible</option>
+                                    <option value="open_ai">OpenAI</option>
+                                    <option value="groq">Groq</option>
+                                    <option value="gemini">Google Gemini</option>
+                                    <option value="anthropic">Anthropic</option>
+                                    <option value="mistral">Mistral</option>
+                                    <option value="together">Together</option>
+                                    <option value="open_router">OpenRouter</option>
                                 </select>
                             </div>
                             <div class="form-group">
@@ -419,6 +421,11 @@
             </button>
         </div>
         <div class="modal-body">
+            <div class="form-group">
+                <label class="form-label">Repository</label>
+                <div id="approval-repo-path"
+                     style="font-size:var(--text-xs);color:var(--color-text-muted);word-break:break-all;">—</div>
+            </div>
             <div class="form-group">
                 <label class="form-label" for="approval-message">Commit message</label>
                 <textarea id="approval-message" class="form-input" rows="3"

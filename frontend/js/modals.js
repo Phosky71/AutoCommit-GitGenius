@@ -8,6 +8,36 @@ let dryRunPath = '';
 let approvalPath = '';
 let approvalUsedLlm = false;
 
+// FIX AUD-012: mismas reglas que `is_valid_ref_name` del backend (git.rs).
+// Un nombre de remoto/rama/tag no puede: estar vacío, empezar por '-' (se
+// interpretaría como flag de git), contener espacios o caracteres de control,
+// "..", "@{", acabar en ".lock", "/" o ".", ni contener ~ ^ ? * [ \ :
+export function validRefName(name) {
+    return Boolean(name)
+        && !name.startsWith('-')
+        && !/\s/.test(name)
+        && !name.includes('..')
+        && !name.includes('@{')
+        && !name.endsWith('.lock')
+        && !name.endsWith('/')
+        && !name.endsWith('.')
+        && !/[~^?*[\]\\:]/.test(name);
+}
+
+// FIX AUD-009: cerrar el modal de aprobación supone descartar la petición:
+// resetea el flag del repositorio en el backend (y limpia el stage en modo ai)
+async function discardApproval() {
+    document.getElementById('modal-approval').classList.remove('open');
+    if (approvalPath) {
+        const p = approvalPath;
+        approvalPath = '';
+        try {
+            await api.cancelPending(p);
+        } catch (e) { /* backend no disponible: el flag se re-extraerá por el timer */ }
+        loadRepos();
+    }
+}
+
 export function initModals() {
     // Add/Edit Repo
     document.getElementById('btn-add-repo').addEventListener('click', () => openEditRepoModal(null));
@@ -21,6 +51,23 @@ export function initModals() {
 
     // Approval
     document.getElementById('btn-confirm-approval').addEventListener('click', confirmApproval);
+    // FIX AUD-009: Discard y la X también descartan (adelantados a los
+    // handlers genéricos para que no queden como cierre sin estado)
+    document.getElementById('btn-cancel-approval').addEventListener('click', discardApproval);
+    document.getElementById('btn-close-approval-modal').addEventListener('click', discardApproval);
+
+    // FIX AUD-009: ESC sobre el modal de aprobación también es descarte.
+    // Registrado ANTES del handler genérico: aún le da tiempo a ver la clase `open`.
+    document.addEventListener('keydown', e => {
+        if (e.key === 'Escape' && document.getElementById('modal-approval').classList.contains('open')) {
+            discardApproval();
+        }
+    });
+
+    // FIX AUD-009: click en el fondo del modal de aprobación también descarta
+    document.getElementById('modal-approval').addEventListener('click', e => {
+        if (e.target === e.currentTarget) discardApproval();
+    });
 
     // Global close handlers for all modals
     document.querySelectorAll('.btn-icon, .btn-secondary').forEach(btn => {
@@ -157,6 +204,15 @@ async function saveRepo() {
         }
     }
 
+    const pushRemote = document.getElementById('repo-push-remote').value.trim() || 'origin';
+    const pushBranch = document.getElementById('repo-push-branch').value.trim() || 'main';
+    // FIX AUD-012: validación de ref antes de guardar (los nombres viajan a
+    // `git push`; el backend revalida, pero se detecta aquí con feedback claro)
+    if (!validRefName(pushRemote) || !validRefName(pushBranch)) {
+        dom.toast('Invalid remote or branch name', 'error');
+        return;
+    }
+
     const repoObj = {
         id: editingRepoId || crypto.randomUUID(),
         path,
@@ -165,8 +221,8 @@ async function saveRepo() {
         timer_enabled: false,
         enabled: true,
         push_enabled: document.getElementById('repo-push-enabled').checked,
-        push_remote: document.getElementById('repo-push-remote').value.trim() || 'origin',
-        push_branch: document.getElementById('repo-push-branch').value.trim() || 'main',
+        push_remote: pushRemote,
+        push_branch: pushBranch,
         commit_prefix: document.getElementById('repo-prefix').value.trim(),
         last_commit_time: 0,
         cooldown_minutes: parseInt(document.getElementById('repo-cooldown').value) || 0,
@@ -177,6 +233,9 @@ async function saveRepo() {
             const current = reposList.find(r => r.id === editingRepoId);
             repoObj.enabled = current?.enabled ?? true;
             repoObj.last_commit_time = current?.last_commit_time ?? 0;
+            // FIX AUD-003: preservar el estado de runtime (timer y pin) al editar
+            repoObj.timer_enabled = current?.timer_enabled ?? false;
+            repoObj.pinned = current?.pinned ?? false;
             await api.updateRepo(repoObj);
             dom.toast('Repository updated', 'success');
         } else {
@@ -220,6 +279,8 @@ export function openApprovalModal(path, pending) {
     approvalPath = path;
     approvalUsedLlm = pending.used_llm;
 
+    // FIX AUD-002: mostrar a qué repositorio pertenece la petición
+    document.getElementById('approval-repo-path').textContent = path || 'Unknown repository';
     document.getElementById('approval-message').value = pending.message || '';
     document.getElementById('approval-push-enabled').checked = true;
     document.getElementById('approval-tag').value = '';
@@ -257,6 +318,14 @@ async function confirmApproval() {
     const message = document.getElementById('approval-message').value.trim();
     if (!message) { dom.toast('Commit message cannot be empty', 'error'); return; }
 
+    // FIX AUD-012: el tag viajará a `git tag` y `git push`; validarlo aquí
+    // (el backend revalida; con feedback inmediato se evita la llamada)
+    const tag = document.getElementById('approval-tag').value.trim() || null;
+    if (tag && !validRefName(tag)) {
+        dom.toast('Invalid tag name', 'error');
+        return;
+    }
+
     const btn = document.getElementById('btn-confirm-approval');
     btn.disabled = true;
     btn.innerHTML = `<span class="spin"></span> Committing`;
@@ -267,7 +336,7 @@ async function confirmApproval() {
             message,
             pushEnabled: document.getElementById('approval-push-enabled').checked,
             usedLlm: approvalUsedLlm,
-            tag: document.getElementById('approval-tag').value.trim() || null
+            tag
         });
 
         document.getElementById('modal-approval').classList.remove('open');

@@ -2,7 +2,11 @@ export const invoke = (cmd, args) => window.__TAURI__?.core?.invoke(cmd, args) ?
 export const listen = (ev, cb)   => window.__TAURI__?.event?.listen(ev, cb)   ?? (() => {});
 
 export const loadConfig = () => invoke('load_config_from_file');
+// @deprecated usar saveSettings(): save_config sobrescribe el AppConfig íntegro,
+// incluido el estado de repos gestionado por el timer (FIX AUD-010)
 export const saveConfig = (config) => invoke('save_config', { config });
+// FIX AUD-010: parche de ajustes generales; un campo null conserva el valor actual
+export const saveSettings = (args) => invoke('save_settings', args);
 export const getConfig = () => invoke('get_config');
 export const getProviderDefaults = (provider) => invoke('get_provider_defaults', { provider });
 export const getMaskedApiKey = () => invoke('get_masked_api_key');
@@ -22,6 +26,7 @@ export const getDiffPreview = (path) => invoke('get_diff_preview', { path });
 export const dryRunCommit = (path) => invoke('dry_run_commit', { path });
 export const runCommit = (path) => invoke('run_commit', { path });
 export const confirmCommit = (args) => invoke('confirm_commit', args);
+export const cancelPending = (path) => invoke('cancel_pending', { path });
 
 export const getCommitHistory = () => invoke('get_commit_history');
 export const clearCommitHistory = () => invoke('clear_commit_history');

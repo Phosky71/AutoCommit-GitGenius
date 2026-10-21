@@ -9,7 +9,6 @@
     "core:event:allow-listen",
     "core:event:allow-emit",
     "core:webview:default",
-    "core:webview:allow-internal-toggle-devtools",
     "core:window:default",
     "core:app:default",
     "core:path:default",

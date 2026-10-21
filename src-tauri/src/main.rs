@@ -1,15 +1,21 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-mod config;
-mod llm;
-mod git;
+#[cfg(test)]
+mod audit_checks;
 mod commands;
+mod config;
+#[cfg(test)]
+mod flow_tests;
+mod git;
+mod llm;
 mod timer;
+mod utils_diff;
 
-use config::AppState;
 use commands::*;
+use config::AppState;
 use timer::{start_auto_commit, stop_auto_commit};
 
+#[allow(deprecated)] // save_config sigue registrado solo por retrocompatibilidad (AUD-010)
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -18,6 +24,8 @@ fn main() {
             run_commit,
             dry_run_commit,
             confirm_commit,
+            cancel_pending,
+            save_settings,
             save_config,
             get_config,
             load_config_from_file,

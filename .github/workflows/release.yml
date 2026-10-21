@@ -5,6 +5,9 @@ on:
       - 'v*' # Se ejecutará automáticamente cuando subas un tag que empiece por 'v' (ej. v1.0.0)
   workflow_dispatch: # Te permite ejecutarlo manualmente desde la web de GitHub
 
+permissions:
+  contents: read
+
 jobs:
   publish-tauri:
     permissions:
@@ -17,7 +20,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Install dependencies (Ubuntu only)
         if: matrix.platform == 'ubuntu-22.04'
@@ -26,22 +29,27 @@ jobs:
           sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '20'
 
       - name: Install frontend dependencies
-        # IMPORTANTE: Cambia "npm install" por "yarn install" o "pnpm install" si usas otro gestor.
-        run: npm install
+        run: npm ci
+
+      - name: Validate versions
+        run: node scripts/validate-versions.cjs
 
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: '1.99.1'
 
       - name: Build and Publish Tauri app
-        uses: tauri-apps/tauri-action@v0
+        uses: tauri-apps/tauri-action@fce9c6108b31ea247710505d3aaaa893ee6768d4 # v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
+          args: --locked
           tagName: ${{ github.ref_name }}
           releaseName: 'AutoCommit ${{ github.ref_name }}'
           releaseBody: 'Revisa el código fuente y las notas de la versión.'

@@ -51,7 +51,8 @@ async function loadSettings() {
         const cfg = await api.loadConfig();
         if (!cfg) return;
 
-        document.getElementById('cfg-provider').value = cfg.provider || 'lmstudio';
+        // FIX AUD-014: fallback con el identificador serializado del enum
+        document.getElementById('cfg-provider').value = cfg.provider || 'lm_studio';
         document.getElementById('cfg-base-url').value = cfg.llm_base_url || '';
         document.getElementById('cfg-model').value = cfg.llm_model_name || '';
         document.getElementById('cfg-threshold').value = cfg.smart_threshold_lines || 10;
@@ -78,23 +79,27 @@ async function saveSettings() {
     btn.disabled = true;
 
     try {
-        const cfg = await api.getConfig();
-
-        cfg.provider = document.getElementById('cfg-provider').value;
-        cfg.llm_base_url = document.getElementById('cfg-base-url').value.trim();
-        cfg.llm_model_name = document.getElementById('cfg-model').value.trim();
-
         const apiKey = document.getElementById('cfg-api-key').value.trim();
-        if (apiKey) cfg.llm_api_key = apiKey;
+        humanInTheLoop = document.getElementById('cfg-human-in-the-loop').checked;
 
-        cfg.git_token = document.getElementById('cfg-git-token').value.trim();
+        // FIX AUD-010: enviar solo los campos de ajustes generales; el backend
+        // no toca repos ni commit_history (estado gestionado por el timer)
+        await api.saveSettings({
+            provider: document.getElementById('cfg-provider').value,
+            llm_base_url: document.getElementById('cfg-base-url').value.trim(),
+            llm_model_name: document.getElementById('cfg-model').value.trim(),
 
-        cfg.smart_mode = smartMode;
-        cfg.smart_threshold_lines = parseInt(document.getElementById('cfg-threshold').value) || 10;
-        cfg.human_in_the_loop = document.getElementById('cfg-human-in-the-loop').checked;
-        humanInTheLoop = cfg.human_in_the_loop;
+            // api_key vacía → null: el backend conserva la clave guardada
+            llm_api_key: apiKey || null,
 
-        await api.saveConfig(cfg);
+            git_token: document.getElementById('cfg-git-token').value.trim(),
+
+            smart_mode: smartMode,
+            smart_threshold_lines: parseInt(document.getElementById('cfg-threshold').value) || 10,
+            human_in_the_loop: humanInTheLoop,
+
+            theme: document.documentElement.getAttribute('data-theme') || 'dark',
+        });
         dom.toast('Settings saved', 'success');
 
         // if (apiKey) {

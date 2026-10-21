@@ -20,12 +20,11 @@ function applyTheme(theme) {
 async function toggleTheme() {
     const next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
     applyTheme(next);
+    // FIX AUD-010: guardar solo el tema; save_config arrastraba el snapshot
+    // completo de la config (con la repos capturada) y podia revertir el
+    // last_commit_time/pending_approval actualizados por el timer
     try {
-        const cfg = await api.getConfig();
-        if (cfg) {
-            cfg.theme = next;
-            await api.saveConfig(cfg);
-        }
+        await api.saveSettings({ theme: next });
     } catch (e) { }
 }
 
@@ -44,7 +43,9 @@ function navigateTo(section) {
 api.listen('commit-status', ev => {
     const r = ev.payload;
     if (r.pending_approval) {
-        const activeRepoPath = reposList.find(rp => rp.enabled)?.path ?? '';
+        // FIX AUD-002: usar el repo que generó la petición, no "el primer repo habilitado"
+        const activeRepoPath = r.pending_approval.repo_path
+            ?? reposList.find(rp => rp.enabled)?.path ?? '';
         openApprovalModal(activeRepoPath, r.pending_approval);
         return;
     }

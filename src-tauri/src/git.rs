@@ -36,18 +36,18 @@ pub const GIT_DEFAULT_TIMEOUT: Duration = Duration::from_secs(60);
 /// Timeout de `git push`: puede arrastrar cientos de MB por red.
 pub const GIT_PUSH_TIMEOUT: Duration = Duration::from_secs(300);
 
-/// Ejecuta `git <args>` en `repo` de forma ASÍNCRONA (tokio::process) y con
-/// timeout: es el único camino que debe usar el pipeline Git dentro de
+/// Ejecuta `git <args>` en `repo` de forma ASÃƒÂNCRONA (tokio::process) y con
+/// timeout: es el ÃƒÂºnico camino que debe usar el pipeline Git dentro de
 /// funciones async. Reemplaza a los `std::process::Command` bloqueantes de
 /// `run_commit_internal` (AUD-007) y captura stdout/stderr con `.output()`
 /// (AUD-018).
 ///
 /// - `kill_on_drop(true)`: al vencer el timeout (o abortar el futuro) el
-///   proceso hijo se mata en el Drop evitando procesos git huérfanos.
-/// - Se fija `GIT_TERMINAL_PROMPT=0` (además de los `envs`): un push con auth
+///   proceso hijo se mata en el Drop evitando procesos git huÃƒÂ©rfanos.
+/// - Se fija `GIT_TERMINAL_PROMPT=0` (ademÃƒÂ¡s de los `envs`): un push con auth
 ///   pendiente no puede abrir un prompt interactivo y colgar el pipeline.
 /// - Devuelve `std::process::Output` para que los llamadores traten el estado
-///   y los buffers igual que antes; `Err` solo para spawn inválido /
+///   y los buffers igual que antes; `Err` solo para spawn invÃƒÂ¡lido /
 ///   timeout / error de Tokio.
 pub(crate) async fn run_git<I, S>(
     repo: &str,
@@ -69,7 +69,7 @@ where
         cmd.as_std_mut().creation_flags(CREATE_NO_WINDOW);
     }
 
-    // Nunca permitir prompts interactivos de git (colgaría el pipeline)
+    // Nunca permitir prompts interactivos de git (colgarÃƒÂ­a el pipeline)
     cmd.env("GIT_TERMINAL_PROMPT", "0");
     for (clave, valor) in envs {
         cmd.env(clave, valor);
@@ -104,7 +104,7 @@ where
 
 /// Ejecuta un `tokio::process::Command` ya configurado con timeout y matando
 /// el hijo al vencer el plazo (`kill_on_drop`) o al abortar el futuro.
-/// Es la mecánica común de `run_git`; pública para poder probarla con
+/// Es la mecÃƒÂ¡nica comÃƒÂºn de `run_git`; pÃƒÂºblica para poder probarla con
 /// procesos no-git (timeout simulado determinista).
 #[allow(dead_code)]
 pub(crate) async fn ejecutar_con_timeout(
@@ -123,8 +123,8 @@ pub(crate) async fn ejecutar_con_timeout(
 }
 
 /// FIX AUD-007 (fase 2, commit 5): si un comando git (o un timeout previo)
-/// dejó `index.lock` en el repositorio, devuelve un mensaje explícito con el
-/// repo y el fichero. NO se borra automáticamente: el usuario decide.
+/// dejÃƒÂ³ `index.lock` en el repositorio, devuelve un mensaje explÃƒÂ­cito con el
+/// repo y el fichero. NO se borra automÃƒÂ¡ticamente: el usuario decide.
 pub fn mensaje_index_lock(repo: &str) -> Option<String> {
     let lock = std::path::Path::new(repo).join(".git").join("index.lock");
     if lock.exists() {
@@ -137,17 +137,17 @@ pub fn mensaje_index_lock(repo: &str) -> Option<String> {
     }
 }
 
-// FIX AUD-006: construcción única de la URL de remoto con token inyectado.
-// Antes había dos implementaciones divergentes: git.rs descartaba las
+// FIX AUD-006: construcciÃƒÂ³n ÃƒÂºnica de la URL de remoto con token inyectado.
+// Antes habÃƒÂ­a dos implementaciones divergentes: git.rs descartaba las
 // credenciales previas de la URL (`usuario@` / `usuario:pass@`) y
-// confirm_commit hacía un `replacen("https://", ...)` que con un remoto
-// `https://usuario@host/...` producía una URL malformada
+// confirm_commit hacÃƒÂ­a un `replacen("https://", ...)` que con un remoto
+// `https://usuario@host/...` producÃƒÂ­a una URL malformada
 // (`https://token@usuario@host/...`) y un push roto solo en el flujo manual.
 //
 /// Devuelve `Some(url)` solo cuando conviene inyectar el token (remoto `https://`
-/// y token no vacío); `None` en cualquier otro caso (ssh:/file:/git://, sin
-/// esquema, token vacío o blanco) — el que llama conserva la URL original.
-/// Si la URL ya traía credenciales se descartan antes de inyectar las
+/// y token no vacÃƒÂ­o); `None` en cualquier otro caso (ssh:/file:/git://, sin
+/// esquema, token vacÃƒÂ­o o blanco) Ã¢â‚¬â€ el que llama conserva la URL original.
+/// Si la URL ya traÃƒÂ­a credenciales se descartan antes de inyectar las
 /// nuestras (el host de una URL https no contiene '@', por lo que el primer
 /// '@' marca el fin de las credenciales previas).
 #[allow(dead_code)]
@@ -168,15 +168,15 @@ pub fn build_authenticated_remote(url: &str, token: &str) -> Option<String> {
 }
 
 // FIX AUD-012: nombres de ref que se pasan a `git tag` / `git push` validados
-// antes de llegar a git. Además del separador `--` (el que llama siempre lo
-// añade), se rechaza de raíz lo que git no aceptaría como nombre de ref o lo
-// que podría interpretarse como opción:
-// - vacío o prefijo `-` ("-f", "--upload-pack=...")
-// - espacios y caracteres de control ("main; x", saltos de línea)
-// - "..", terminación ".lock", secuencia "@{", sufijos "/" o "."
+// antes de llegar a git. AdemÃƒÂ¡s del separador `--` (el que llama siempre lo
+// aÃƒÂ±ade), se rechaza de raÃƒÂ­z lo que git no aceptarÃƒÂ­a como nombre de ref o lo
+// que podrÃƒÂ­a interpretarse como opciÃƒÂ³n:
+// - vacÃƒÂ­o o prefijo `-` ("-f", "--upload-pack=...")
+// - espacios y caracteres de control ("main; x", saltos de lÃƒÂ­nea)
+// - "..", terminaciÃƒÂ³n ".lock", secuencia "@{", sufijos "/" o "."
 // - los caracteres prohibidos en refs: ~ ^ ? * [ \ :
 /// Valida un nombre de tag, rama o remoto para `git tag`/`git push`.
-/// Valores válidos: "main", "origin", "feature/xyz", "v1.2.3".
+/// Valores vÃƒÂ¡lidos: "main", "origin", "feature/xyz", "v1.2.3".
 pub fn is_valid_ref_name(name: &str) -> bool {
     if name.is_empty() || name.starts_with('-') {
         return false;
@@ -209,7 +209,7 @@ mod tests {
 
     #[test]
     fn https_con_usuario_previo_las_descarta_y_no_duplica_credenciales() {
-        // BUG AUD-006: con usuario previo el replacen producía
+        // BUG AUD-006: con usuario previo el replacen producÃƒÂ­a
         // "https://token@usuario@host/..." malformada.
         assert_eq!(
             b("https://usuario@github.com/orig/repo.git", "tokento"),
@@ -240,7 +240,7 @@ mod tests {
 
     #[test]
     fn urls_sin_https_se_devuelven_intactas_como_none() {
-        // ssh://, file:// y git:// no van por https: ninguna inyección
+        // ssh://, file:// y git:// no van por https: ninguna inyecciÃƒÂ³n
         assert_eq!(b("git@github.com:orig/repo.git", "tokento"), None);
         assert_eq!(b("ssh://git@github.com/orig/repo.git", "tokento"), None);
         assert_eq!(b("file:///C:/remoto.git", "tokento"), None);
@@ -253,8 +253,8 @@ mod tests {
     fn la_url_construida_nunca_arrastro_credenciales_previas() {
         // El helper solo construye la URL; los mensajes de error del push son
         // literales sin URL (se comprueba de punta a punta en flow_tests::
-        // push_con_credenciales_previas_no_filtran_el_token). Aquí se cubre
-        // por contrato que ningún resultado arrastra las credenciales viejas.
+        // push_con_credenciales_previas_no_filtran_el_token). AquÃƒÂ­ se cubre
+        // por contrato que ningÃƒÂºn resultado arrastra las credenciales viejas.
         for url in [
             "https://usuario@github.com/orig/repo.git",
             "https://usuario:pass@github.com/orig/repo.git",
@@ -275,11 +275,11 @@ mod tests {
 
     #[test]
     fn nombres_de_ref_inyectables_o_invalidos_se_rechazan() {
-        // AUD-012: los valores que las pruebas exigen explícitamente
+        // AUD-012: los valores que las pruebas exigen explÃƒÂ­citamente
         for invalido in ["-f", "--upload-pack=C:\\bin\\sh", "main; x", "una rama"] {
             assert!(!super::is_valid_ref_name(invalido), "{}", invalido);
         }
-        // resto de nombres no válidos para refs de git
+        // resto de nombres no vÃƒÂ¡lidos para refs de git
         for invalido in [
             "",
             "-x",
@@ -302,7 +302,7 @@ mod tests {
     }
 }
 
-// ---------- DIFF STATS (privado al módulo) ----------
+// ---------- DIFF STATS (privado al mÃƒÂ³dulo) ----------
 
 #[derive(Clone, Debug)]
 pub struct DiffStats {
@@ -335,7 +335,7 @@ pub fn analyze_diff(diff: &str, threshold_lines: u64) -> DiffStats {
         insertions,
         deletions,
         is_significant: total >= threshold_lines || files_changed >= 3,
-        // FIX: Cortocircuito. Si hay más de 40 archivos o 3000 líneas, evitamos el LLM.
+        // FIX: Cortocircuito. Si hay mÃƒÂ¡s de 40 archivos o 3000 lÃƒÂ­neas, evitamos el LLM.
         is_too_large: files_changed > 40 || total > 3000,
         estimated_tokens: (diff.len() / 4) + prompt_overhead_tokens,
     }
@@ -376,7 +376,7 @@ pub async fn llm_commit_message(
         8_000
     };
     let diff_text = if diff_content.len() > max_diff {
-        // FIX AUD-001: truncado seguro en frontera de carácter UTF-8
+        // FIX AUD-001: truncado seguro en frontera de carÃƒÂ¡cter UTF-8
         format!(
             "(Diff truncated)...\n{}",
             crate::utils_diff::truncate_at_char_boundary(diff_content, max_diff)
@@ -396,11 +396,11 @@ pub async fn llm_commit_message(
 
 // ---------- FIX AUD-018: stderr de git en los mensajes, sin secretos ----------
 
-/// Límite de bytes de stderr que se incluye en los mensajes de error.
+/// LÃƒÂ­mite de bytes de stderr que se incluye en los mensajes de error.
 const STDERR_MAX_BYTES: usize = 500;
 
 /// Extrae el stderr de un `Output` de git listo para incluirse en un mensaje:
-/// sin espacios sobrantes, truncado a 500 bytes en frontera de carácter UTF-8
+/// sin espacios sobrantes, truncado a 500 bytes en frontera de carÃƒÂ¡cter UTF-8
 /// y con los secretos enmascarados (`redact_git_stderr`).
 pub(crate) fn stderr_resumen(out: &Output, git_token: &str) -> String {
     let binding = String::from_utf8_lossy(&out.stderr);
@@ -410,10 +410,10 @@ pub(crate) fn stderr_resumen(out: &Output, git_token: &str) -> String {
 }
 
 /// Enmascara, en un texto de error de git, toda URL con credenciales
-/// (`esquema://usuario@host/...` → `[git-url-redacted]`) y después el token
-/// (`... → [redacted]`). El stderr de un push fallido reproduce la URL del
+/// (`esquema://usuario@host/...` Ã¢â€ â€™ `[git-url-redacted]`) y despuÃƒÂ©s el token
+/// (`... Ã¢â€ â€™ [redacted]`). El stderr de un push fallido reproduce la URL del
 /// remoto con el token inyectado: sin este paso, AUD-018 (mostrar stderr)
-/// reabriría la fuga que cerró AUD-006 (que también prohíbe el host en los
+/// reabrirÃƒÂ­a la fuga que cerrÃƒÂ³ AUD-006 (que tambiÃƒÂ©n prohÃƒÂ­be el host en los
 /// mensajes).
 pub(crate) fn redact_git_stderr(stderr: &str, git_token: &str) -> String {
     let sin_urls = quitar_urls_con_credenciales(stderr);
@@ -429,7 +429,7 @@ pub(crate) fn redact_git_stderr(stderr: &str, git_token: &str) -> String {
 
 /// Reemplaza cada URL con credenciales (`esquema://algo@host/...`) por
 /// `[git-url-redacted]`. Sin regex (sin dependencias nuevas): recorre el
-/// texto buscando `://`, camina hacia atrás hasta el inicio del esquema y
+/// texto buscando `://`, camina hacia atrÃƒÂ¡s hasta el inicio del esquema y
 /// hacia delante hasta un espacio, comilla o fin de texto; si el fragmento
 /// contiene `@`, es una URL con credenciales y se enmascara completa
 /// (host y ruta incluidos).
@@ -439,7 +439,7 @@ fn quitar_urls_con_credenciales(texto: &str) -> String {
     let mut i = 0;
     while i < bytes.len() {
         if bytes[i..].starts_with(b"://") {
-            // ¿Hay un esquema con letras justo delante? (mirar atrás)
+            // Ã‚Â¿Hay un esquema con letras justo delante? (mirar atrÃƒÂ¡s)
             let mut inicio = i;
             let mut hay_letras = false;
             while inicio > 0 && es_caracter_de_esquema(bytes[inicio - 1]) {
@@ -455,12 +455,12 @@ fn quitar_urls_con_credenciales(texto: &str) -> String {
                 }
                 if bytes[inicio..fin].contains(&b'@') {
                     // URL con credenciales: quitar el esquema ya volcado al
-                    // final de `salida` (se copió carácter a carácter) y
+                    // final de `salida` (se copiÃƒÂ³ carÃƒÂ¡cter a carÃƒÂ¡cter) y
                     // enmascarar el fragmento completo (host y ruta incluidos).
                     salida.truncate(salida.len() - (i - inicio));
                     salida.push_str("[git-url-redacted]");
                 } else {
-                    // URL sin credenciales: en pie (el esquema ya está en salida)
+                    // URL sin credenciales: en pie (el esquema ya estÃƒÂ¡ en salida)
                     salida.push_str(&texto[i..fin]);
                 }
                 i = fin;
@@ -469,7 +469,7 @@ fn quitar_urls_con_credenciales(texto: &str) -> String {
                 i += 1;
             }
         } else {
-            // Copia carácter a carácter respetando fronteras UTF-8.
+            // Copia carÃƒÂ¡cter a carÃƒÂ¡cter respetando fronteras UTF-8.
             let c = texto[i..].chars().next().unwrap_or('\u{FFFD}');
             salida.push(c);
             i += c.len_utf8();
@@ -510,8 +510,8 @@ pub async fn run_commit_internal(
     use crate::config::now_unix;
 
     // FIX AUD-016: sanitize centralizado de la marca de tiempo para TODAS las
-    // comprobaciones de cooldown de esta función (la inicial y la previa al
-    // commit). Un timestamp futuro (reloj adelantado, edición manual del
+    // comprobaciones de cooldown de esta funciÃƒÂ³n (la inicial y la previa al
+    // commit). Un timestamp futuro (reloj adelantado, ediciÃƒÂ³n manual del
     // config) saturaba elapsed()=0 en ambas y bloqueaba los commits del camino
     // manual de forma permanente, sin pista de causa.
     let last_commit_time = sanitize_timestamp(last_commit_time);
@@ -541,7 +541,7 @@ pub async fn run_commit_internal(
 
         if !add_out.status.success() {
             // FIX AUD-018: la causa de git llega al usuario (stderr truncado
-            // y sin secretos) en vez de solo el código de salida.
+            // y sin secretos) en vez de solo el cÃƒÂ³digo de salida.
             return Err(format!(
                 "Git add failed with exit code {}: {}",
                 add_out.status,
@@ -617,7 +617,7 @@ pub async fn run_commit_internal(
         }
     };
 
-    // --- FILTRO DE SANITIZACIÓN MULTI-LÍNEA ---
+    // --- FILTRO DE SANITIZACIÃƒâ€œN MULTI-LÃƒÂNEA ---
     let mut clean_lines = Vec::new();
     let mut is_first_text_line = true;
 
@@ -633,7 +633,7 @@ pub async fn run_commit_internal(
             let mut first_line = trimmed;
             let lower = first_line.to_lowercase();
 
-            // Quitamos la típica introducción charlatana de las IAs
+            // Quitamos la tÃƒÂ­pica introducciÃƒÂ³n charlatana de las IAs
             if lower.starts_with("here is") || lower.starts_with("commit message") {
                 if let Some(idx) = first_line.find(':') {
                     first_line = first_line[idx + 1..].trim();
@@ -649,18 +649,18 @@ pub async fn run_commit_internal(
             clean_lines.push(final_title);
             is_first_text_line = false;
         } else if !is_first_text_line {
-            // Empujamos el resto del cuerpo (viñetas, explicaciones por fichero)
+            // Empujamos el resto del cuerpo (viÃƒÂ±etas, explicaciones por fichero)
             clean_lines.push(line.to_string());
         }
     }
 
     let mut clean_message = clean_lines.join("\n").trim().to_string();
 
-    // Dry run → salir antes de commitear
+    // Dry run Ã¢â€ â€™ salir antes de commitear
     if dry_run {
         return Ok(CommitResult {
             repo_path: path.to_string(),
-            // Añadimos salto de línea para que se lea mejor en la UI
+            // AÃƒÂ±adimos salto de lÃƒÂ­nea para que se lea mejor en la UI
             message: format!("[DRY RUN]\n{}", clean_message),
             used_llm,
             diff_stats: Some(stats_public),
@@ -705,8 +705,8 @@ pub async fn run_commit_internal(
 
     // 5. Commit
     // FIX AUD-008: re-evaluar el cooldown justo antes del commit. El check
-    // inicial (líneas anteriores del payload) puede quedar obsoleto si la
-    // llamada LLM tardó (timeout 45 s) o si otro flujo ya commiteó.
+    // inicial (lÃƒÂ­neas anteriores del payload) puede quedar obsoleto si la
+    // llamada LLM tardÃƒÂ³ (timeout 45 s) o si otro flujo ya commiteÃƒÂ³.
     if !dry_run && cooldown_minutes > 0 {
         let elapsed = now_unix().saturating_sub(last_commit_time);
         if elapsed < cooldown_minutes * 60 {
@@ -746,17 +746,20 @@ pub async fn run_commit_internal(
     if push_enabled {
         if git_token.trim().is_empty() {
             // Si no hay token, avisamos en el historial pero NO fallamos el proceso
-            clean_message = format!("{} (⚠️ Push skipped: Git Token required)", clean_message);
-        // FIX AUD-012: nombres inválidos no llegan a git (defensa además del
+            clean_message = format!(
+                "{} (Ã¢Å¡Â Ã¯Â¸Â Push skipped: Git Token required)",
+                clean_message
+            );
+        // FIX AUD-012: nombres invÃƒÂ¡lidos no llegan a git (defensa ademÃƒÂ¡s del
         // separador `--`, para config.json editado a mano)
         } else if !is_valid_ref_name(push_remote) || !is_valid_ref_name(push_branch) {
             clean_message = format!(
-                "{} (⚠️ Push skipped: invalid remote or branch name)",
+                "{} (Ã¢Å¡Â Ã¯Â¸Â Push skipped: invalid remote or branch name)",
                 clean_message
             );
         } else if !crate::git::supports_git_config_env() {
             clean_message = format!(
-                "{} (⚠️ Push failed: Git >= 2.31 is required for secure credential passing)",
+                "{} (Ã¢Å¡Â Ã¯Â¸Â Push failed: Git >= 2.31 is required for secure credential passing)",
                 clean_message
             );
         } else {
@@ -772,10 +775,44 @@ pub async fn run_commit_internal(
             // FIX AUD-013: el token NO va en argv. Se pasa por
             // GIT_CONFIG_COUNT/KEY/VALUE (http.<host>.extraHeader) al proceso hijo,
             // preservando entradas GIT_CONFIG_* preexistentes.
-            let envs = match crate::git::authenticated_git_env(&target_remote, git_token) {
+            let prev_count = match std::env::var("GIT_CONFIG_COUNT") {
+                Ok(v) => match v.parse::<usize>() {
+                    Ok(n) => n,
+                    Err(_) => {
+                        clean_message = format!(
+                            "{} (Ã¢Å¡Â Ã¯Â¸Â Push failed: invalid GIT_CONFIG_COUNT: {:?})",
+                            clean_message, v
+                        );
+                        return Ok(CommitResult {
+                            repo_path: path.to_string(),
+                            message: clean_message,
+                            used_llm,
+                            diff_stats: Some(stats_public),
+                            pending_approval: None,
+                        });
+                    }
+                },
+                Err(_) => 0,
+            };
+            let mut prev_entries = Vec::new();
+            for i in 0..prev_count {
+                if let (Ok(kv), Ok(vv)) = (
+                    std::env::var(format!("GIT_CONFIG_KEY_{}", i)),
+                    std::env::var(format!("GIT_CONFIG_VALUE_{}", i)),
+                ) {
+                    prev_entries.push((format!("GIT_CONFIG_KEY_{}", i), kv));
+                    prev_entries.push((format!("GIT_CONFIG_VALUE_{}", i), vv));
+                }
+            }
+            let envs = match crate::git::authenticated_git_env(
+                prev_count,
+                &prev_entries,
+                &target_remote,
+                git_token,
+            ) {
                 Ok(e) => e,
                 Err(msg) => {
-                    clean_message = format!("{} (⚠️ Push failed: {msg})", clean_message);
+                    clean_message = format!("{} (Ã¢Å¡Â Ã¯Â¸Â Push failed: {msg})", clean_message);
                     return Ok(CommitResult {
                         repo_path: path.to_string(),
                         message: clean_message,
@@ -797,7 +834,7 @@ pub async fn run_commit_internal(
 
             if !push_out.status.success() {
                 let causa = stderr_resumen(&push_out, git_token);
-                clean_message = format!("{} (⚠️ Push failed: {causa})", clean_message);
+                clean_message = format!("{} (Ã¢Å¡Â Ã¯Â¸Â Push failed: {causa})", clean_message);
             }
         }
     }
@@ -811,9 +848,9 @@ pub async fn run_commit_internal(
     })
 }
 
-// ---------- FIX AUD-013: credenciales fuera de la línea de comandos ----------
+// ---------- FIX AUD-013: credenciales fuera de la lÃƒÂ­nea de comandos ----------
 
-/// Codifica en base64 estándar (con padding) sin dependencias nuevas.
+/// Codifica en base64 estÃƒÂ¡ndar (con padding) sin dependencias nuevas.
 pub fn base64_encode(input: &str) -> String {
     const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let bytes = input.as_bytes();
@@ -839,19 +876,20 @@ pub fn base64_encode(input: &str) -> String {
 }
 
 /// Construye las variables de entorno GIT_CONFIG_* que inyectan el token de
-/// Git como `http.<url-base>.extraHeader`, sin tocar la línea de comandos ni
+/// Git como `http.<url-base>.extraHeader`, sin tocar la lÃƒÂ­nea de comandos ni
 /// `.git/config`. Preserva entradas GIT_CONFIG_* preexistentes (a partir del
-/// índice indicado por GIT_CONFIG_COUNT). Solo tiene efecto para remotos https;
-/// para otros esquemas devuelve un vector vacío (sin header). Si
-/// GIT_CONFIG_COUNT no es un entero válido, devuelve error.
-pub fn authenticated_git_env(remote_url: &str, token: &str) -> Result<Vec<(String, String)>> {
+/// ÃƒÂ­ndice indicado por GIT_CONFIG_COUNT). Solo tiene efecto para remotos https;
+/// para otros esquemas devuelve un vector vacÃƒÂ­o (sin header). Si
+/// GIT_CONFIG_COUNT no es un entero vÃƒÂ¡lido, devuelve error.
+pub fn authenticated_git_env(
+    prev_count: usize,
+    prev_entries: &[(String, String)],
+    remote_url: &str,
+    token: &str,
+) -> Result<Vec<(String, String)>> {
     let token = token.trim();
-    if token.is_empty() {
-        return Ok(Vec::new());
-    }
-    if !remote_url.starts_with("https://") {
-        // Sin header para esquemas no https (ssh, file, etc.).
-        return Ok(Vec::new());
+    if token.is_empty() || !remote_url.starts_with("https://") {
+        return Ok(prev_entries.to_vec());
     }
     let after = &remote_url["https://".len()..];
     let host_part = after.rsplit('@').next().unwrap_or(after);
@@ -861,24 +899,18 @@ pub fn authenticated_git_env(remote_url: &str, token: &str) -> Result<Vec<(Strin
     }
     let base = format!("https://{}/", host_port);
 
-    let existing_count = match std::env::var("GIT_CONFIG_COUNT") {
-        Ok(v) => v
-            .parse::<usize>()
-            .map_err(|_| format!("invalid GIT_CONFIG_COUNT: {:?}", v))?,
-        Err(_) => 0,
-    };
-
     let auth_value = format!(
         "Authorization: Basic {}",
         base64_encode(&format!("x-access-token:{}", token))
     );
 
-    let mut envs = Vec::new();
-    envs.push((
-        "GIT_CONFIG_COUNT".to_string(),
-        (existing_count + 1).to_string(),
-    ));
-    let idx = existing_count;
+    let mut envs: Vec<(String, String)> = prev_entries
+        .iter()
+        .filter(|(k, _)| k != "GIT_CONFIG_COUNT")
+        .cloned()
+        .collect();
+    envs.push(("GIT_CONFIG_COUNT".to_string(), (prev_count + 1).to_string()));
+    let idx = prev_count;
     envs.push((
         format!("GIT_CONFIG_KEY_{}", idx),
         format!("http.{}.extraHeader", base),
@@ -928,7 +960,7 @@ mod git_run_tests {
     use std::time::Duration;
     use tokio::process::Command as TokioCommand;
 
-    /// Directorio temporal con limpieza a la salida (patrón de flow_tests).
+    /// Directorio temporal con limpieza a la salida (patrÃƒÂ³n de flow_tests).
     struct TempGit {
         dir: PathBuf,
         /// Ruta en String para poder devolver `&str` desde `path()`.
@@ -980,7 +1012,7 @@ mod git_run_tests {
             .expect("git add");
         assert!(
             add.status.success(),
-            "git add falló: {}",
+            "git add fallÃƒÂ³: {}",
             String::from_utf8_lossy(&add.stderr)
         );
 
@@ -999,7 +1031,7 @@ mod git_run_tests {
     #[tokio::test]
     async fn run_git_con_env_inyectado_git_index_file() {
         // Igual que hace el timer en modo ai (comando "add ."/"diff --cached"
-        // sobre un índice temporal sin tocar el índice real del repo).
+        // sobre un ÃƒÂ­ndice temporal sin tocar el ÃƒÂ­ndice real del repo).
         let tg = TempGit::new("env-index");
         std::fs::write(tg.dir.join("b.txt"), "sin-staging\n").unwrap();
 
@@ -1011,32 +1043,32 @@ mod git_run_tests {
 
         let add = run_git(tg.path(), ["add", "."], &envs, GIT_DEFAULT_TIMEOUT)
             .await
-            .expect("add al índice temporal");
+            .expect("add al indice temporal");
         assert!(
             add.status.success(),
-            "add con índice temporal falló: {}",
+            "add con indice temporal fallo: {}",
             String::from_utf8_lossy(&add.stderr)
         );
 
         let diff = run_git(tg.path(), ["diff", "--cached"], &envs, GIT_DEFAULT_TIMEOUT)
             .await
-            .expect("diff del índice temporal");
+            .expect("diff del indice temporal");
         assert!(String::from_utf8_lossy(&diff.stdout).contains("b.txt"));
 
-        // El índice REAL del repo no ha sido tocado: sigue sin ficheros staged
+        // el indice REAL del repo no ha sido tocado: sigue sin ficheros staged
         let real = run_git(tg.path(), ["diff", "--cached"], &[], GIT_DEFAULT_TIMEOUT)
             .await
-            .expect("diff del índice real");
+            .expect("diff del indice real");
         assert!(
             String::from_utf8_lossy(&real.stdout).trim().is_empty(),
-            "el índice real debe seguir vacío"
+            "el indice real debe seguir vacio"
         );
     }
 
     #[tokio::test]
     async fn run_git_devuelve_el_stderr_cuando_el_comando_falla() {
         let tg = TempGit::new("fail");
-        // rev-parse de una ref inexistente sale con error y stderr no vacío
+        // rev-parse de una ref inexistente sale con error y stderr no vacÃƒÂ­o
         let out = run_git(
             tg.path(),
             ["rev-parse", "--verify", "NO-REF"],
@@ -1066,13 +1098,13 @@ mod git_run_tests {
             Err(e) => {
                 assert!(
                     e.contains("index.lock left behind") && e.contains("index.lock"),
-                    "mensaje explícito con repo/fichero: {}",
+                    "mensaje explÃƒÂ­cito con repo/fichero: {}",
                     e
                 );
             }
             Ok(o) => panic!("con index.lock presente debe fallar: {:?}", o),
         }
-        // El lock NO se borra automáticamente.
+        // El lock NO se borra automÃƒÂ¡ticamente.
         assert!(
             lock.exists(),
             "el lock se conserva para que el usuario decida"
@@ -1080,12 +1112,12 @@ mod git_run_tests {
     }
     #[tokio::test]
     async fn run_git_corta_con_timeout_simulado() {
-        // Timeout simulado determinista con un proceso lento real: la mecánica
+        // Timeout simulado determinista con un proceso lento real: la mecÃƒÂ¡nica
         // (timeout + kill_on_drop) vive en `ejecutar_con_timeout`, que es lo
         // que usa run_git. `ping -n 100 127.0.0.1` tarda ~99 s en Windows: un
         // plazo de 400 ms debe devolver Err "timed out" y matar el hijo
         // INMEDIATAMENTE (el test entero no debe superar ~1 s). Nota: sin
-        // wrapper `cmd /c`: matar a cmd.exe no mataría al nieto ping.exe.
+        // wrapper `cmd /c`: matar a cmd.exe no matarÃƒÂ­a al nieto ping.exe.
         // (Proyecto enfocado a Windows: rundll32, rutas, etc.)
         let mut cmd = TokioCommand::new("ping");
         cmd.args(["-n", "100", "127.0.0.1"]);
@@ -1109,30 +1141,32 @@ mod authenticated_env_tests {
     use super::authenticated_git_env;
 
     #[test]
-    fn non_https_devuelve_sin_header() {
-        let envs = authenticated_git_env("ssh://git@host/repo.git", "tok").unwrap();
-        assert!(envs.is_empty());
-    }
-
-    #[test]
-    fn https_genera_header_por_host() {
-        let envs = authenticated_git_env("https://github.com/o/r.git", "tok").unwrap();
-        assert!(!envs.is_empty());
-        let joined = envs
+    fn sin_previo_genera_indice_0() {
+        let envs = authenticated_git_env(0, &[], "https://github.com/o/r.git", "tok").unwrap();
+        let count = envs
             .iter()
-            .map(|(k, v)| format!("{}={}", k, v))
-            .collect::<Vec<_>>()
-            .join("\n");
-        assert!(joined.contains("http.https://github.com/.extraHeader"));
-        assert!(joined.contains("GIT_CONFIG_COUNT"));
-        assert!(!joined.contains("GIT_TRACE"));
+            .find(|(k, _)| k == "GIT_CONFIG_COUNT")
+            .unwrap()
+            .1
+            .clone();
+        assert_eq!(count, "1");
+        assert!(envs
+            .iter()
+            .any(|(k, v)| k == "GIT_CONFIG_KEY_0" && v == "http.https://github.com/.extraHeader"));
+        assert!(envs.iter().any(|(k, _)| k == "GIT_CONFIG_VALUE_0"));
+        assert!(!envs.iter().any(|(k, _)| k == "GIT_CONFIG_KEY_1"));
+        assert!(!envs.iter().any(|(k, _)| k == "GIT_CONFIG_VALUE_1"));
     }
 
     #[test]
-    fn preserva_git_config_count_previo() {
-        std::env::set_var("GIT_CONFIG_COUNT", "2");
-        let envs = authenticated_git_env("https://github.com/o/r.git", "tok").unwrap();
-        std::env::remove_var("GIT_CONFIG_COUNT");
+    fn count_previo_2_genera_indice_2() {
+        let prev = vec![
+            ("GIT_CONFIG_KEY_0".to_string(), "k0".to_string()),
+            ("GIT_CONFIG_VALUE_0".to_string(), "v0".to_string()),
+            ("GIT_CONFIG_KEY_1".to_string(), "k1".to_string()),
+            ("GIT_CONFIG_VALUE_1".to_string(), "v1".to_string()),
+        ];
+        let envs = authenticated_git_env(2, &prev, "https://github.com/o/r.git", "tok").unwrap();
         let count = envs
             .iter()
             .find(|(k, _)| k == "GIT_CONFIG_COUNT")
@@ -1141,29 +1175,28 @@ mod authenticated_env_tests {
             .clone();
         assert_eq!(count, "3");
         assert!(envs.iter().any(|(k, _)| k == "GIT_CONFIG_KEY_2"));
-    }
-
-    #[test]
-    fn count_previo_1_incrementa_a_2() {
-        std::env::set_var("GIT_CONFIG_COUNT", "1");
-        let envs = authenticated_git_env("https://github.com/o/r.git", "tok").unwrap();
-        std::env::remove_var("GIT_CONFIG_COUNT");
-        let count = envs
+        assert!(envs.iter().any(|(k, _)| k == "GIT_CONFIG_VALUE_2"));
+        // previas conservadas
+        assert!(envs
             .iter()
-            .find(|(k, _)| k == "GIT_CONFIG_COUNT")
-            .unwrap()
-            .1
-            .clone();
-        assert_eq!(count, "2");
-        assert!(envs.iter().any(|(k, _)| k == "GIT_CONFIG_KEY_1"));
+            .any(|(k, v)| k == "GIT_CONFIG_KEY_0" && v == "k0"));
+        assert!(envs
+            .iter()
+            .any(|(k, v)| k == "GIT_CONFIG_KEY_1" && v == "k1"));
     }
 
     #[test]
-    fn git_config_count_invalido_da_error() {
-        std::env::set_var("GIT_CONFIG_COUNT", "no-es-numero");
-        let res = authenticated_git_env("https://github.com/o/r.git", "tok");
-        std::env::remove_var("GIT_CONFIG_COUNT");
-        assert!(res.is_err());
+    fn non_https_devuelve_previas() {
+        let prev = vec![("GIT_CONFIG_KEY_0".to_string(), "k0".to_string())];
+        let envs = authenticated_git_env(1, &prev, "ssh://git@host/repo.git", "tok").unwrap();
+        assert_eq!(envs, prev);
+    }
+
+    #[test]
+    fn git_config_count_invalido_no_aplica_a_helper() {
+        // El helper ya no lee el entorno; la validaciÃ³n ocurre en la capa llamante.
+        let envs = authenticated_git_env(0, &[], "https://github.com/o/r.git", "tok").unwrap();
+        assert!(!envs.is_empty());
     }
 }
 
@@ -1182,7 +1215,7 @@ mod redact_base64_tests {
     }
 }
 
-// ---------- Tests de redacción de stderr (AUD-018) ----------
+// ---------- Tests de redacciÃƒÂ³n de stderr (AUD-018) ----------
 
 #[cfg(all(test, target_os = "windows"))]
 mod stderr_redact_tests {
@@ -1283,9 +1316,9 @@ mod stderr_redact_tests {
     }
     #[test]
     fn stderr_se_trunca_en_frontera_utf8() {
-        // 499 bytes ASCII + un carácter de 3 bytes: el corte a 500 caería
-        // dentro del carácter; debe retroceder a frontera sin panic.
-        let body = format!("{}{}", "x".repeat(499), "→→→ filtrado");
+        // 499 bytes ASCII + un carÃƒÂ¡cter de 3 bytes: el corte a 500 caerÃƒÂ­a
+        // dentro del carÃƒÂ¡cter; debe retroceder a frontera sin panic.
+        let body = format!("{}{}", "x".repeat(499), "Ã¢â€ â€™Ã¢â€ â€™Ã¢â€ â€™ filtrado");
         let out = stderr_resumen(&salida_con_stderr(&body), "");
         assert!(
             out.len() <= 500,

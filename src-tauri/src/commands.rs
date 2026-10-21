@@ -262,8 +262,42 @@ pub async fn confirm_commit(
             branch_args.push("--".to_string());
             branch_args.push(push_branch.clone());
 
+            let prev_count = match std::env::var("GIT_CONFIG_COUNT") {
+                Ok(v) => match v.parse::<usize>() {
+                    Ok(n) => n,
+                    Err(_) => {
+                        final_message = format!(
+                            "{} (⚠️ Push failed: invalid GIT_CONFIG_COUNT: {:?})",
+                            final_message, v
+                        );
+                        return Ok(CommitResult {
+                            repo_path: path.clone(),
+                            message: final_message,
+                            used_llm,
+                            diff_stats: None,
+                            pending_approval: None,
+                        });
+                    }
+                },
+                Err(_) => 0,
+            };
+            let mut prev_entries = Vec::new();
+            for i in 0..prev_count {
+                if let (Ok(kv), Ok(vv)) = (
+                    std::env::var(format!("GIT_CONFIG_KEY_{}", i)),
+                    std::env::var(format!("GIT_CONFIG_VALUE_{}", i)),
+                ) {
+                    prev_entries.push((format!("GIT_CONFIG_KEY_{}", i), kv));
+                    prev_entries.push((format!("GIT_CONFIG_VALUE_{}", i), vv));
+                }
+            }
             let mut auth_error: Option<String> = None;
-            let envs = match crate::git::authenticated_git_env(&target_remote, &git_token) {
+            let envs = match crate::git::authenticated_git_env(
+                prev_count,
+                &prev_entries,
+                &target_remote,
+                &git_token,
+            ) {
                 Ok(e) => e,
                 Err(msg) => {
                     auth_error = Some(msg);
@@ -272,7 +306,13 @@ pub async fn confirm_commit(
             };
             if let Some(msg) = auth_error {
                 final_message = format!("{} (⚠️ Push failed: {msg})", final_message);
-                return Ok(final_message);
+                return Ok(CommitResult {
+                    repo_path: path.clone(),
+                    message: final_message,
+                    used_llm,
+                    diff_stats: None,
+                    pending_approval: None,
+                });
             }
             let env_refs: Vec<(&str, &str)> =
                 envs.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
@@ -293,7 +333,9 @@ pub async fn confirm_commit(
                     tag_args.push("--".to_string());
                     tag_args.push(t.clone());
 
-                    let push_tag_out = run_git(&path, &tag_args, &envs, GIT_PUSH_TIMEOUT)
+                    let env_refs: Vec<(&str, &str)> =
+                        envs.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+                    let push_tag_out = run_git(&path, &tag_args, &env_refs, GIT_PUSH_TIMEOUT)
                         .await
                         .map_err(|e| format!("Git push tag error: {}", e))?;
 

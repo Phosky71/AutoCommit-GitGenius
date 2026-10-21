@@ -4,7 +4,9 @@ use crate::config::{
     get_config_path, mask_api_key, now_unix, AppConfig, AppState, CommitHistoryEntry, CommitResult,
     DiffStatsPublic, LlmProvider, RepoEntry, Result, SmartMode,
 };
-use crate::git::{analyze_diff, git_command, run_commit_internal};
+use crate::git::{
+    analyze_diff, git_command, run_commit_internal, run_git, GIT_DEFAULT_TIMEOUT, GIT_PUSH_TIMEOUT,
+};
 use crate::llm::call_llm;
 
 #[tauri::command]
@@ -152,40 +154,52 @@ pub async fn confirm_commit(
         );
     }
 
-    let add_status = git_command(&path)
-        .args(["add", "."])
-        .status()
+    let add_out = run_git(&path, ["add", "."], &[], GIT_DEFAULT_TIMEOUT)
+        .await
         .map_err(|e| format!("Git add error: {}", e))?;
-    if !add_status.success() {
-        return Err(format!("Git add failed: {}", add_status));
+    if !add_out.status.success() {
+        return Err(format!(
+            "Git add failed: {}",
+            crate::git::stderr_resumen(&add_out, &git_token)
+        ));
     }
 
-    let diff_check = git_command(&path)
-        .args(["diff", "--cached", "--quiet"])
-        .status()
-        .map_err(|e| format!("Git diff check error: {}", e))?;
-    if diff_check.success() {
+    let diff_check_out = run_git(
+        &path,
+        ["diff", "--cached", "--quiet"],
+        &[],
+        GIT_DEFAULT_TIMEOUT,
+    )
+    .await
+    .map_err(|e| format!("Git diff check error: {}", e))?;
+    if diff_check_out.status.success() {
         return Err("No staged changes to commit".to_string());
     }
 
     // FIX AUD-015: capturar stats reales ANTES de crear el commit. El numstat
     // se parsea por tabulador (parse_numstat) y los tokens se estiman con la
     // misma heurística aproximada que usa analyze_diff (~4 bytes/token).
-    let numstat_out = git_command(&path)
-        .args(["diff", "--cached", "--numstat"])
-        .output()
-        .map_err(|e| format!("Git numstat error: {}", e))?;
+    let numstat_out = run_git(
+        &path,
+        ["diff", "--cached", "--numstat"],
+        &[],
+        GIT_DEFAULT_TIMEOUT,
+    )
+    .await
+    .map_err(|e| format!("Git numstat error: {}", e))?;
     let (numstat_files, insertions, deletions) =
         parse_numstat(&String::from_utf8_lossy(&numstat_out.stdout));
     let estimated_tokens = (insertions + deletions) * 8;
 
     // Commit
-    let commit_status = git_command(&path)
-        .args(["commit", "-m", &message])
-        .status()
+    let commit_out = run_git(&path, ["commit", "-m", &message], &[], GIT_DEFAULT_TIMEOUT)
+        .await
         .map_err(|e| format!("Git commit error: {}", e))?;
-    if !commit_status.success() {
-        return Err(format!("Git commit failed: {}", commit_status));
+    if !commit_out.status.success() {
+        return Err(format!(
+            "Git commit failed: {}",
+            crate::git::stderr_resumen(&commit_out, &git_token)
+        ));
     }
 
     // Tag — FIX AUD-005: best-effort. El commit YA existe; un tag inválido o
@@ -199,14 +213,14 @@ pub async fn confirm_commit(
         if !crate::git::is_valid_ref_name(t) {
             final_message = format!("{} (⚠️ Tag not created: invalid tag name)", final_message);
         } else {
-            match git_command(&path).args(["tag", "--", t]).output() {
+            match run_git(&path, ["tag", "--", t], &[], GIT_DEFAULT_TIMEOUT).await {
                 Ok(out) if out.status.success() => tag_created = true,
                 Ok(out) => {
-                    let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
-                    let reason = if stderr.is_empty() {
+                    let reason = crate::git::stderr_resumen(&out, &git_token);
+                    let reason = if reason.is_empty() {
                         format!("git tag failed (exit code {:?})", out.status.code())
                     } else {
-                        stderr
+                        reason
                     };
                     final_message = format!("{} (⚠️ Tag not created: {})", final_message, reason);
                 }
@@ -234,7 +248,7 @@ pub async fn confirm_commit(
 
             // Usamos vec! para evitar el error [E0282] de tipos en el array
             let remote_args = vec!["remote", "get-url", "--", &push_remote];
-            if let Ok(out) = git_command(&path).args(&remote_args).output() {
+            if let Ok(out) = run_git(&path, remote_args, &[], GIT_DEFAULT_TIMEOUT).await {
                 let url = String::from_utf8_lossy(&out.stdout).trim().to_string();
                 // FIX AUD-006: misma construcción de URL con token que el timer
                 // (builder único en git.rs). El replacen anterior dejaba remotos
@@ -255,12 +269,11 @@ pub async fn confirm_commit(
             branch_args.push("--".to_string());
             branch_args.push(push_branch.clone());
 
-            let push_status = git_command(&path)
-                .args(&branch_args)
-                .status()
+            let push_out = run_git(&path, &branch_args, &[], GIT_PUSH_TIMEOUT)
+                .await
                 .map_err(|e| format!("Git push error: {}", e))?;
 
-            if !push_status.success() {
+            if !push_out.status.success() {
                 final_message = format!(
                     "{} (⚠️ Push failed: Check Token permissions)",
                     final_message
@@ -274,12 +287,11 @@ pub async fn confirm_commit(
                     tag_args.push("--".to_string());
                     tag_args.push(t.clone());
 
-                    let push_tag_status = git_command(&path)
-                        .args(&tag_args)
-                        .status()
+                    let push_tag_out = run_git(&path, &tag_args, &[], GIT_PUSH_TIMEOUT)
+                        .await
                         .map_err(|e| format!("Git push tag error: {}", e))?;
 
-                    if !push_tag_status.success() {
+                    if !push_tag_out.status.success() {
                         final_message = format!("{} (⚠️ Tag push failed)", final_message);
                     }
                 }
@@ -517,18 +529,21 @@ pub async fn validate_repo_path(path: String) -> Result<bool> {
 
 #[tauri::command]
 pub async fn get_current_branch(path: String) -> Result<String> {
-    let out = git_command(&path)
-        .args(["rev-parse", "--abbrev-ref", "HEAD"])
-        .output()
-        .map_err(|e| format!("Git branch error: {}", e))?;
+    let out = run_git(
+        &path,
+        ["rev-parse", "--abbrev-ref", "HEAD"],
+        &[],
+        GIT_DEFAULT_TIMEOUT,
+    )
+    .await
+    .map_err(|e| format!("Git branch error: {}", e))?;
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
 #[tauri::command]
 pub async fn list_remote_branches(path: String) -> Result<Vec<String>> {
-    let out = git_command(&path)
-        .args(["branch", "-r"])
-        .output()
+    let out = run_git(&path, ["branch", "-r"], &[], GIT_DEFAULT_TIMEOUT)
+        .await
         .map_err(|e| format!("Git remote branch error: {}", e))?;
     Ok(String::from_utf8_lossy(&out.stdout)
         .lines()

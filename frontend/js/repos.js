@@ -116,11 +116,11 @@ function renderRepos() {
         <span class="badge ${repo.enabled ? 'badge-running' : 'badge-paused'}">${repo.enabled ? '&nbsp;Running&nbsp;' : 'Paused'}</span>
       </div>
       <div class="repo-card-actions">
-        <button class="btn btn-primary btn-sm repo-commit-btn" data-id="${repo.id}" data-path="${repo.path}" id="commit-btn-${repo.id}">
+        <button class="btn btn-primary btn-sm repo-commit-btn" data-id="${escHtml(repo.id)}" data-path="${escHtml(repo.path)}" id="commit-btn-${escHtml(repo.id)}">
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" pointer-events="none"><polyline points="20 6 9 17 4 12"/></svg> Commit now
         </button>
-        <button class="btn btn-secondary btn-sm repo-dryrun-btn" data-path="${repo.path}">Dry run</button>
-        <button class="btn btn-secondary btn-sm repo-diff-btn" data-path="${repo.path}" data-target="diff-${repo.id}">Diff</button>
+        <button class="btn btn-secondary btn-sm repo-dryrun-btn" data-path="${escHtml(repo.path)}">Dry run</button>
+        <button class="btn btn-secondary btn-sm repo-diff-btn" data-path="${escHtml(repo.path)}" data-target="diff-${escHtml(repo.id)}">Diff</button>
         <div class="diff-info" id="diff-${repo.id}"></div>
       </div>
     </div>`;

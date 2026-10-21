@@ -450,6 +450,48 @@ mod tests {
         assert_eq!(p.repo_path, "/repo");
     }
 
+    #[test]
+    fn tauri_conf_csp_no_null_ni_unsafe_eval_ni_comodines() {
+        let conf = include_str!("../tauri.conf.json");
+        // csp no es null
+        assert!(!conf.contains("\"csp\": null"), "csp no debe ser null");
+        // extraer el valor de csp
+        let start = conf.find("\"csp\":").expect("csp presente");
+        let val = &conf[start..];
+        let q1 = val.find('"').unwrap() + 1; // skip key
+                                             // El valor está entre comillas después de "csp":
+        let after = &val[val.find(':').unwrap() + 1..].trim_start();
+        assert!(after.starts_with('"'), "csp debe ser string");
+        let end = after[1..].find('"').unwrap() + 1;
+        let csp = &after[1..end + 1];
+        assert!(!csp.contains("unsafe-eval"), "sin unsafe-eval: {}", csp);
+        // sin comodines '*' sueltos (permitimos data: que no es *)
+        assert!(
+            !csp.split_whitespace().any(|t| t == "*"),
+            "sin comodín *: {}",
+            csp
+        );
+    }
+
+    #[test]
+    fn index_html_sin_handlers_inline_on() {
+        let html = include_str!("../../frontend/index.html");
+        for h in [
+            "onclick=",
+            "onchange=",
+            "onload=",
+            "onsubmit=",
+            "onkeyup=",
+            "onkeydown=",
+        ] {
+            assert!(
+                !html.contains(h),
+                "index.html no debe tener {}: {}",
+                h,
+                html
+            );
+        }
+    }
     fn all_llm_providers() -> Vec<LlmProvider> {
         vec![
             LlmProvider::LmStudio,

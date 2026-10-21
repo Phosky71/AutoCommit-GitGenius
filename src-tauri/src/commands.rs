@@ -916,13 +916,19 @@ mod tests {
 ///   del repo_path se sustituían por ';' --- alterar datos --- y un salto de
 ///   línea rompía la fila).
 /// - Las comillas internas se duplican (`"` -> `""`).
-/// - Protección contra inyección de fórmulas (Excel/Sheets): si la celda
-///   empieza por `=`, `+`, `-` o `@` se añade prefijo `'` (dentro de las
-///   comillas; la celda queda como texto inerte).
+/// - Protección contra inyección de fórmulas (Excel/Sheets): si el primer
+///   carácter no blanco es `=`, `+`, `-` o `@`, o si la celda empieza por tab
+///   (`0x09`) o CR (`0x0D`), se añade prefijo `'` (dentro de las comillas; la
+///   celda queda como texto inerte).
 pub fn csv_cell(content: &str) -> String {
-    let protegida = match content.chars().next() {
-        Some('=' | '+' | '-' | '@') => format!("'{content}"),
-        _ => content.to_string(),
+    let primer_no_blanco = content.chars().find(|c| !c.is_whitespace());
+    let protegida = if matches!(primer_no_blanco, Some('=' | '+' | '-' | '@'))
+        || content.starts_with('\t')
+        || content.starts_with('\r')
+    {
+        format!("'{content}")
+    } else {
+        content.to_string()
     };
     format!("\"{}\"", protegida.replace('"', "\"\""))
 }
@@ -968,6 +974,15 @@ mod tests_csv_cell {
     #[test]
     fn solo_el_primer_caracter_inicia_formula() {
         assert_eq!(csv_cell("a=b"), "\"a=b\"");
+    }
+
+    #[test]
+    fn formulas_tras_espacios_tabulador_o_cr_se_neutralizan() {
+        assert_eq!(csv_cell(" =cmd"), "\"' =cmd\"");
+        assert_eq!(csv_cell("\t=cmd"), "\"'\t=cmd\"");
+        assert_eq!(csv_cell("\r=cmd"), "\"'\r=cmd\"");
+        assert_eq!(csv_cell("\tcmd"), "\"'\tcmd\"");
+        assert_eq!(csv_cell(" texto normal"), "\" texto normal\"");
     }
 }
 

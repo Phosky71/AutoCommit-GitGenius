@@ -80,6 +80,6 @@ Concurrencia con cancelación y permisos mínimos (`contents: read`). Caché de car
 
 El step `Validate versions` (`scripts/validate-versions.cjs`) compara `package.json`, `src-tauri/tauri.conf.json` y `src-tauri/Cargo.toml` (y el tag cuando aplica) y falla si difieren; se usa también en `release.yml` antes de construir.
 
-Los workflows fijan las actions por SHA (con comentario de versión) y la toolchain de Rust a `1.81.0`. Las dependencias de Tauri en `Cargo.toml` permiten actualizaciones a nivel de patch (`2.10`, `2.7`, `2.6`).
+Los workflows fijan las actions por SHA (con comentario de versión) y la toolchain de Rust a `1.99.1`. Las dependencias de Tauri en `Cargo.toml` permiten actualizaciones a nivel de patch (`2.10`, `2.7`, `2.6`).
 
 `.gitea/workflows/runner-test.yml` es solo un smoke test manual (`workflow_dispatch`) del runner de Gitea Actions.

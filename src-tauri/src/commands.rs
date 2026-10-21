@@ -714,11 +714,18 @@ pub async fn get_repos(state: State<'_, AppState>) -> Result<Vec<RepoEntry>> {
 #[tauri::command]
 pub async fn select_directory(app_handle: tauri::AppHandle) -> Result<String> {
     use tauri_plugin_dialog::DialogExt;
-    let path = app_handle
-        .dialog()
-        .file()
-        .set_title("Selecciona el repositorio Git")
-        .blocking_pick_folder();
+    // FIX AUD-007: el dialog bloqueante corre en el pool de bloqueo para no
+    // congelar el runtime de Tokio (blocking_pick_folder es sync y estaba
+    // llamándose dentro de un comando async).
+    let path = tokio::task::spawn_blocking(move || {
+        app_handle
+            .dialog()
+            .file()
+            .set_title("Selecciona el repositorio Git")
+            .blocking_pick_folder()
+    })
+    .await
+    .map_err(|e| format!("dialog join error: {}", e))?;
 
     match path {
         Some(p) => p

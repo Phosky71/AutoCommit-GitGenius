@@ -451,7 +451,8 @@ This project is actively developed. The following issues are currently known and
 
 | Status | Issue |
 |---|---|
-| 🔧 In progress | Async Git execution — `std::process::Command` calls in `git.rs` should be migrated to `tokio::process::Command` so long operations (e.g. `git push`) don't block the UI |
+| Done | Async Git execution - std::process::Command calls in git.rs and commands.rs migrated to tokio::process::Command (run_git helper, timeouts, kill_on_drop); config persistence moved to spawn_blocking. Long operations (e.g. git push) no longer block the UI (AUD-007). |
+un_git helper, timeouts, kill_on_drop); config persistence moved to spawn_blocking. Long operations (e.g. git push) no longer block the UI (AUD-007). |
 
 > Previously known issues (API key persistence, timer logic, commit history accuracy) were fixed across the v1.1.x releases.
 

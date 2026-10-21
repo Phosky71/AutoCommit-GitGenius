@@ -27,7 +27,7 @@ Aplicación de escritorio (Tauri v2 + Rust + frontend HTML/CSS/JS) que automatiz
 
 ## Problemas conocidos (ver `TODOLIST.MD`)
 
-- **Pendiente**: migrar las llamadas a Git de `std::process::Command` a `tokio::process::Command` en `git.rs` para que las operaciones largas (sobre todo `git push`) no bloqueen la UI.
+- **Hecho: migraci??n a tokio::process::Command completada (AUD-007, fase 1+2). `run_git` helper con timeouts/kill_on_drop; persistencia en spawn_blocking. Operaciones largas (git push) ya no bloquean la UI.
 - **Hecho en esta sesión**: actualización del README (estaba desfasado en la lista de tareas).
 
 ## Restricciones y puntos delicados
@@ -40,7 +40,7 @@ Aplicación de escritorio (Tauri v2 + Rust + frontend HTML/CSS/JS) que automatiz
 
 ## Próximos pasos naturales
 
-1. Migrar la ejecución de Git a Tokio (`tokio::process`) — único item pendiente real de TODOLIST.
+1. (Completado) Migracion Git a Tokio (AUD-007, fase 1+2).
 2. Siguiente release: al pushear un tag `v1.1.3`, GitHub Actions genera los binarios automáticamente (ver `docs/development.md`).
 
 ## Dónde mirar

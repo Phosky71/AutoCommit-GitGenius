@@ -97,7 +97,7 @@ Checklist de hallazgos de `docs/audit/AUDIT-REPORT.md` para ir marcando conforme
 
 ## Sprint 4 — Endurecimiento
 
-- [~] AUD-007 Comandos Git bloqueantes en contexto async Tokio (`git.rs`, `commands.rs:382`) → migración `tokio::process`
+- [x] AUD-007 Comandos Git bloqueantes en contexto async Tokio (`git.rs`, `commands.rs:382`) -> migracion `tokio::process` (fase 1+2)
       - FASE 1 (refactor/async-git): `run_git`/`ejecutar_con_timeout`
         (tokio::process, kill_on_drop, GIT_TERMINAL_PROMPT=0, timeouts 60 s /
         push 5 min) y TODO el pipeline de `run_commit_internal` ya async;
@@ -180,3 +180,4 @@ Suite: `cargo test` → 25 tests (16 previos + 9 de flujo).
   segunda comprobación no puede rechazar por sí sola; la protección efectiva
   frente a commits solapados la aporta el slot por repositorio (verificado
   automatizadamente).
+

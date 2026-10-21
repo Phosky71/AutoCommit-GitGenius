@@ -81,7 +81,25 @@ where
     );
     cmd.args(argv);
 
-    ejecutar_con_timeout(cmd, timeout, &nombre).await
+    let out = ejecutar_con_timeout(cmd, timeout, &nombre).await;
+    match out {
+        Ok(output) => {
+            if !output.status.success() {
+                if let Some(lock_msg) = mensaje_index_lock(repo) {
+                    return Err(lock_msg);
+                }
+            }
+            Ok(output)
+        }
+        Err(e) => {
+            if e.contains("timed out") {
+                if let Some(lock_msg) = mensaje_index_lock(repo) {
+                    return Err(format!("{e}; {lock_msg}"));
+                }
+            }
+            Err(e)
+        }
+    }
 }
 
 /// Ejecuta un `tokio::process::Command` ya configurado con timeout y matando
@@ -101,6 +119,21 @@ pub(crate) async fn ejecutar_con_timeout(
             "git {nombre} timed out after {:.0}s (proceso eliminado)",
             timeout.as_secs_f64()
         )),
+    }
+}
+
+/// FIX AUD-007 (fase 2, commit 5): si un comando git (o un timeout previo)
+/// dejó `index.lock` en el repositorio, devuelve un mensaje explícito con el
+/// repo y el fichero. NO se borra automáticamente: el usuario decide.
+pub fn mensaje_index_lock(repo: &str) -> Option<String> {
+    let lock = std::path::Path::new(repo).join(".git").join("index.lock");
+    if lock.exists() {
+        Some(format!(
+            "git index.lock left behind at {} (remove it manually to retry)",
+            lock.display()
+        ))
+    } else {
+        None
     }
 }
 
@@ -899,6 +932,32 @@ mod git_run_tests {
         );
     }
 
+    #[tokio::test]
+    async fn run_git_detecta_index_lock_restante() {
+        let tg = TempGit::new("indexlock");
+        std::fs::write(tg.dir.join("a.txt"), "x\n").unwrap();
+        // Creamos el lock a mano (simula un git interrumpido).
+        let lock = tg.dir.join(".git").join("index.lock");
+        std::fs::write(&lock, b"").unwrap();
+        assert!(lock.exists());
+
+        let res = run_git(tg.path(), ["add", "."], &[], GIT_DEFAULT_TIMEOUT).await;
+        match res {
+            Err(e) => {
+                assert!(
+                    e.contains("index.lock left behind") && e.contains("index.lock"),
+                    "mensaje explícito con repo/fichero: {}",
+                    e
+                );
+            }
+            Ok(o) => panic!("con index.lock presente debe fallar: {:?}", o),
+        }
+        // El lock NO se borra automáticamente.
+        assert!(
+            lock.exists(),
+            "el lock se conserva para que el usuario decida"
+        );
+    }
     #[tokio::test]
     async fn run_git_corta_con_timeout_simulado() {
         // Timeout simulado determinista con un proceso lento real: la mecánica

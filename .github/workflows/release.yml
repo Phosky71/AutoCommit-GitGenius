@@ -5,6 +5,9 @@ on:
       - 'v*' # Se ejecutará automáticamente cuando subas un tag que empiece por 'v' (ej. v1.0.0)
   workflow_dispatch: # Te permite ejecutarlo manualmente desde la web de GitHub
 
+permissions:
+  contents: read
+
 jobs:
   publish-tauri:
     permissions:
@@ -46,6 +49,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
+          args: --locked
           tagName: ${{ github.ref_name }}
           releaseName: 'AutoCommit ${{ github.ref_name }}'
           releaseBody: 'Revisa el código fuente y las notas de la versión.'

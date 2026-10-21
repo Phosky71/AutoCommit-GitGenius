@@ -248,19 +248,26 @@ pub async fn confirm_commit(
                 final_message
             );
         } else {
-            let mut target_remote = push_remote.clone();
+            let mut remote_url = push_remote.clone();
             let remote_args = vec!["remote", "get-url", "--", &push_remote];
             if let Ok(out) = run_git(&path, remote_args, &[], GIT_DEFAULT_TIMEOUT).await {
                 let url = String::from_utf8_lossy(&out.stdout).trim().to_string();
                 if !url.is_empty() {
-                    target_remote = url;
+                    remote_url = url;
                 }
             }
 
-            // Hacemos el push de la rama (FIX AUD-012: `--` antes del nombre)
-            let mut branch_args = vec!["push".to_string(), target_remote.clone()];
-            branch_args.push("--".to_string());
-            branch_args.push(push_branch.clone());
+            if crate::git::remote_url_has_embedded_credentials(&remote_url) {
+                final_message = format!(
+                    "{} (⚠️ Remote contains embedded credentials; they are ignored)",
+                    final_message
+                );
+            }
+
+            // Hacemos el push de la rama por NOMBRE de remoto; la URL resuelta
+            // solo se usa para calcular el ámbito saneado del header. (FIX AUD-012:
+            // `--` antes del nombre)
+            let branch_args = crate::git::push_args(&push_remote, &push_branch);
 
             let prev_count = match crate::git::parse_git_config_count() {
                 Ok(n) => n,
@@ -289,7 +296,7 @@ pub async fn confirm_commit(
             let envs = match crate::git::authenticated_git_env(
                 prev_count,
                 &prev_entries,
-                &target_remote,
+                &remote_url,
                 &git_token,
             ) {
                 Ok(e) => e,
@@ -323,9 +330,7 @@ pub async fn confirm_commit(
                 // FIX AUD-005: solo se intenta el push del tag si su creación
                 // funcionó (la rama ya se pudo empujar)
                 if let Some(t) = &tag {
-                    let mut tag_args = vec!["push".to_string(), target_remote.clone()];
-                    tag_args.push("--".to_string());
-                    tag_args.push(t.clone());
+                    let tag_args = crate::git::push_args(&push_remote, t);
 
                     let env_refs: Vec<(&str, &str)> =
                         envs.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();

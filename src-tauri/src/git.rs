@@ -664,18 +664,27 @@ pub async fn run_commit_internal(
                 clean_message
             );
         } else {
-            let mut target_remote = push_remote.to_string();
+            let mut remote_url = push_remote.to_string();
             let remote_args = ["remote", "get-url", "--", push_remote];
             if let Ok(out) = run_git(path, remote_args, &[], GIT_DEFAULT_TIMEOUT).await {
                 let url = String::from_utf8_lossy(&out.stdout).trim().to_string();
                 if !url.is_empty() {
-                    target_remote = url;
+                    remote_url = url;
                 }
+            }
+
+            if remote_url_has_embedded_credentials(&remote_url) {
+                clean_message = format!(
+                    "{} (⚠️ Remote contains embedded credentials; they are ignored)",
+                    clean_message
+                );
             }
 
             // FIX AUD-013: el token NO va en argv. Se pasa por
             // GIT_CONFIG_COUNT/KEY/VALUE (http.<host>.extraHeader) al proceso hijo,
-            // preservando entradas GIT_CONFIG_* preexistentes.
+            // preservando entradas GIT_CONFIG_* preexistentes. La URL resuelta
+            // solo se usa para el ámbito saneado del header; el push va por NOMBRE
+            // de remoto.
             let prev_count = match crate::git::parse_git_config_count() {
                 Ok(n) => n,
                 Err(msg) => {
@@ -702,7 +711,7 @@ pub async fn run_commit_internal(
             let envs = match crate::git::authenticated_git_env(
                 prev_count,
                 &prev_entries,
-                &target_remote,
+                &remote_url,
                 git_token,
             ) {
                 Ok(e) => e,
@@ -717,9 +726,7 @@ pub async fn run_commit_internal(
                     });
                 }
             };
-            let mut branch_args = vec!["push".to_string(), target_remote.clone()];
-            branch_args.push("--".to_string());
-            branch_args.push(push_branch.to_string());
+            let branch_args = push_args(push_remote, push_branch);
 
             let env_refs: Vec<(&str, &str)> =
                 envs.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
@@ -770,6 +777,28 @@ pub fn base64_encode(input: &str) -> String {
     out
 }
 
+/// Argumentos de `git push` (rama o tag). El remoto se pasa siempre por
+/// NOMBRE; la URL resuelta solo se usa para calcular el ámbito del header de
+/// autenticación.
+pub(crate) fn push_args(remote: &str, refspec: &str) -> Vec<String> {
+    vec![
+        "push".to_string(),
+        remote.to_string(),
+        "--".to_string(),
+        refspec.to_string(),
+    ]
+}
+
+/// `true` si una URL https lleva userinfo (`usuario[:token]@host`). No
+/// devuelve ni registra la URL ni las credenciales.
+pub(crate) fn remote_url_has_embedded_credentials(remote_url: &str) -> bool {
+    let Some(rest) = remote_url.strip_prefix("https://") else {
+        return false;
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or(rest);
+    authority.contains('@')
+}
+
 /// Construye las variables de entorno GIT_CONFIG_* que inyectan el token de
 /// Git como `http.<url-base>.extraHeader`, sin tocar la línea de comandos ni
 /// `.git/config`. Preserva las entradas GIT_CONFIG_* recibidas en
@@ -786,8 +815,10 @@ pub fn authenticated_git_env(
         return Ok(prev_entries.to_vec());
     }
     let after = &remote_url["https://".len()..];
-    let host_part = after.rsplit('@').next().unwrap_or(after);
-    let host_port = host_part.split(['/', '?', '#']).next().unwrap_or(host_part);
+    // El userinfo solo puede aparecer en la autoridad, antes del primer `/`,
+    // `?` o `#`; así un `@` en la ruta no se confunde con credenciales.
+    let authority = after.split(['/', '?', '#']).next().unwrap_or(after);
+    let host_port = authority.rsplit('@').next().unwrap_or(authority);
     if host_port.is_empty() {
         return Err("invalid remote url: missing host".to_string());
     }
@@ -1042,7 +1073,7 @@ mod git_run_tests {
 
 #[cfg(test)]
 mod authenticated_env_tests {
-    use super::authenticated_git_env;
+    use super::{authenticated_git_env, push_args, remote_url_has_embedded_credentials};
 
     #[test]
     fn sin_previo_genera_indice_0() {
@@ -1094,6 +1125,48 @@ mod authenticated_env_tests {
         let prev = vec![("GIT_CONFIG_KEY_0".to_string(), "k0".to_string())];
         let envs = authenticated_git_env(1, &prev, "ssh://git@host/repo.git", "tok").unwrap();
         assert_eq!(envs, prev);
+    }
+
+    #[test]
+    fn push_usa_nombre_y_env_saneado_sin_credenciales() {
+        let remote_name = "origin";
+        let remote_url = "https://user:SECRETTOKEN123@host/repo.git";
+        let token = "SECRETTOKEN123";
+
+        // El push va por NOMBRE; la URL con credenciales previas no llega a argv.
+        let args = push_args(remote_name, "main");
+        assert_eq!(args.join(" "), "push origin -- main");
+        for arg in &args {
+            assert!(!arg.contains(token), "token en argv: {arg}");
+            assert!(!arg.contains("user:"), "userinfo en argv: {arg}");
+            assert!(!arg.contains("@host"), "userinfo en argv: {arg}");
+        }
+
+        // La URL solo se usa para el ámbito del header, ya saneado.
+        let envs = authenticated_git_env(0, &[], remote_url, token).unwrap();
+        for (k, v) in &envs {
+            if k == "GIT_CONFIG_VALUE_0" {
+                continue;
+            }
+            assert!(!k.contains(token) && !k.contains("user:") && !k.contains("@host"));
+            assert!(!v.contains(token) && !v.contains("user:") && !v.contains("@host"));
+        }
+        let key = envs
+            .iter()
+            .find(|(k, _)| k == "GIT_CONFIG_KEY_0")
+            .map(|(_, v)| v.as_str())
+            .expect("header key");
+        assert_eq!(key, "http.https://host/.extraHeader");
+
+        // Un remoto ssh no recibe header de autenticación.
+        let ssh = authenticated_git_env(0, &[], "git@host:repo.git", token).unwrap();
+        assert!(ssh.is_empty(), "ssh no debe generar header: {ssh:?}");
+
+        assert!(remote_url_has_embedded_credentials(remote_url));
+        assert!(!remote_url_has_embedded_credentials(
+            "https://host/repo.git"
+        ));
+        assert!(!remote_url_has_embedded_credentials("git@host:repo.git"));
     }
 
     #[test]

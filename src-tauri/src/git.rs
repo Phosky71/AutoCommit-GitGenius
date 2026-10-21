@@ -150,6 +150,7 @@ pub fn mensaje_index_lock(repo: &str) -> Option<String> {
 /// Si la URL ya traía credenciales se descartan antes de inyectar las
 /// nuestras (el host de una URL https no contiene '@', por lo que el primer
 /// '@' marca el fin de las credenciales previas).
+#[allow(dead_code)]
 pub fn build_authenticated_remote(url: &str, token: &str) -> Option<String> {
     let token = token.trim();
     if token.is_empty() || !url.starts_with("https://") {
@@ -843,10 +844,7 @@ pub fn base64_encode(input: &str) -> String {
 /// índice indicado por GIT_CONFIG_COUNT). Solo tiene efecto para remotos https;
 /// para otros esquemas devuelve un vector vacío (sin header). Si
 /// GIT_CONFIG_COUNT no es un entero válido, devuelve error.
-pub fn authenticated_git_env(
-    remote_url: &str,
-    token: &str,
-) -> Result<Vec<(String, String)>, String> {
+pub fn authenticated_git_env(remote_url: &str, token: &str) -> Result<Vec<(String, String)>> {
     let token = token.trim();
     if token.is_empty() {
         return Ok(Vec::new());
@@ -878,7 +876,7 @@ pub fn authenticated_git_env(
     let mut envs = Vec::new();
     envs.push((
         "GIT_CONFIG_COUNT".to_string(),
-        (existing_count + 3).to_string(),
+        (existing_count + 1).to_string(),
     ));
     let idx = existing_count;
     envs.push((
@@ -1141,8 +1139,23 @@ mod authenticated_env_tests {
             .unwrap()
             .1
             .clone();
-        assert_eq!(count, "5");
+        assert_eq!(count, "3");
         assert!(envs.iter().any(|(k, _)| k == "GIT_CONFIG_KEY_2"));
+    }
+
+    #[test]
+    fn count_previo_1_incrementa_a_2() {
+        std::env::set_var("GIT_CONFIG_COUNT", "1");
+        let envs = authenticated_git_env("https://github.com/o/r.git", "tok").unwrap();
+        std::env::remove_var("GIT_CONFIG_COUNT");
+        let count = envs
+            .iter()
+            .find(|(k, _)| k == "GIT_CONFIG_COUNT")
+            .unwrap()
+            .1
+            .clone();
+        assert_eq!(count, "2");
+        assert!(envs.iter().any(|(k, _)| k == "GIT_CONFIG_KEY_1"));
     }
 
     #[test]

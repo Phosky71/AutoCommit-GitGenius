@@ -406,7 +406,7 @@ pub(crate) fn stderr_resumen(out: &Output, git_token: &str) -> String {
     let binding = String::from_utf8_lossy(&out.stderr);
     let raw = binding.trim();
     let redactado = redact_git_stderr(raw, git_token);
-    crate::utils_diff::truncate_at_char_boundary(&redactado, STDERR_MAX_BYTES)
+    crate::utils_diff::truncate_at_char_boundary(&redactado, STDERR_MAX_BYTES).to_string()
 }
 
 /// Enmascara, en un texto de error de git, toda URL con credenciales

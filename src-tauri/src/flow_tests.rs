@@ -18,7 +18,7 @@ use tauri::Manager;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use crate::commands::{
-    cancel_pending, confirm_commit, export_history_csv, run_commit, save_settings,
+    cancel_pending, confirm_commit, export_history_csv, get_config, run_commit, save_settings,
 };
 use crate::config::{
     clear_config_path_override, set_config_path_override, set_pending_approval, AppState,
@@ -2009,6 +2009,70 @@ async fn la_exportacion_csv_cita_todo_y_neutraliza_formulas() {
         "fila con comillas y salto de línea esperada en: {:?}",
         csv
     );
+
+    clear_config_path_override();
+}
+
+// ---------- 10b. AUD-007: un push lento no bloquea otros comandos Tauri ----------
+
+#[tokio::test]
+async fn un_push_lento_no_bloquea_otros_comandos() {
+    let _lock = test_lock().await;
+    let fx = fixture("aud007-noblock", false, 0, 30);
+    let repo = fx.repo.clone();
+    let repo_path = fx.repo_path();
+
+    // Hook pre-push LENTO en el emisor (es un hook del lado emisor, no del
+    // remoto bare): dormir 6 s simula un remoto que tarda (red, MB). El hook
+    // sale 0: el push termina bien tras los 6 s.
+    let hooks = repo.join(".git").join("hooks");
+    fs::create_dir_all(&hooks).unwrap();
+    fs::write(hooks.join("pre-push"), "#!/bin/sh\nsleep 6\n").unwrap();
+
+    // Remoto bare local + push activado para llegar al push de run_commit
+    // (viaja por run_git async, no por confirm_commit que sigue sync).
+    let remoto = fx.tmp.path().join("remoto-bare");
+    fs::create_dir_all(&remoto).unwrap();
+    let _ = git_ok(&remoto, &["init", "--bare", "-q"]);
+    let _ = git_ok(
+        &repo,
+        &["remote", "add", "origin", &remoto.to_string_lossy()],
+    );
+    {
+        let state = fx.state();
+        let mut c = state.config.lock().unwrap();
+        c.push_enabled = true;
+        c.repos[0].push_enabled = true;
+    }
+
+    fs::write(repo.join("archivo.txt"), "push lento\n").unwrap();
+
+    // Mientras el push de 6 s corre, get_config debe responder en < 3 s:
+    // con el pipeline sincrónico de antes, el push bloqueaba el runtime
+    // (std::process en current-thread) y get_config no se polleaba.
+    let t0 = std::time::Instant::now();
+    let (push, cfg) = tokio::join!(
+        run_commit(repo_path.clone(), fx.state()),
+        tokio::time::timeout(Duration::from_secs(3), get_config(fx.state()))
+    );
+    let push_dur = t0.elapsed();
+
+    let cfg_res = cfg
+        .expect("get_config debe responder en <3s pese al push lento (AUD-007)")
+        .expect("get_config Ok");
+    assert!(
+        cfg_res.repos.len() == 1,
+        "get_config respondió con config válida"
+    );
+
+    // El push también termina (tras ≥ ~6 s de hook)
+    let _push_res = push.expect("run_commit a remoto lento");
+    assert!(
+        push_dur.as_secs() >= 5,
+        "el push debe haber durado al menos ~6 s (hook): {:?}",
+        push_dur
+    );
+    assert_eq!(commit_count(&repo), 2, "el commit existe");
 
     clear_config_path_override();
 }

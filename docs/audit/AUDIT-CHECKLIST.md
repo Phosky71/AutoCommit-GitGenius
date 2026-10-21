@@ -101,9 +101,20 @@ Checklist de hallazgos de `docs/audit/AUDIT-REPORT.md` para ir marcando conforme
       - FASE 1 (refactor/async-git): `run_git`/`ejecutar_con_timeout`
         (tokio::process, kill_on_drop, GIT_TERMINAL_PROMPT=0, timeouts 60 s /
         push 5 min) y TODO el pipeline de `run_commit_internal` ya async;
-        tests 4 del helper (+1 timeout simulado). Falta: timer.rs (bloque
-        ai), commands.rs (inspección/tag/push manual, dialog en :382),
-        persist_config (siguiente commit).
+        persist_config migrado a spawn_blocking (patrón snapshot); timer.rs
+        bloque ai sigue sync.
+      - Tests de la fase:
+        * git::git_run_tests (4: ejecución+stdout, GIT_INDEX_FILE, stderr en
+          fallo, timeout simulado) y git::stderr_redact_tests (4).
+        * flow_tests::un_push_lento_no_bloquea_otros_comandos: hook pre-push
+          que duerme 6 s en el emisor; el push dura ≥ 5 s mientras get_config
+          responde en < 3 s en el MISMO runtime current-thread (demuestra que
+          el pipeline async no bloquea el worker de Tokio).
+        * flow_tests::el_stderr_de_git_llega_al_mensaje_con_la_causa_real y
+          el_stderr_del_push_del_timer_no_filtra_token_ni_url (AUD-018).
+      - Pendiente fase 2 (no incluido): commands.rs (inspección/tag/push
+        manual, dialog en :382) y bloque ai de timer.rs; dialog blocking
+        pick_folder.
 - [ ] AUD-011 `csp: null` + devtools en release + atributos sin escapar (`tauri.conf.json`, `Cargo.toml:7`, `repos.js`)
 - [ ] AUD-013 git_token en la línea de comandos del push (`git.rs:315-327`, `commands.rs:156-170`)
 - [ ] AUD-021 max_tokens=256 fijo y sin manejo de 429 (`llm.rs:103, 127`)

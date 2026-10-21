@@ -789,14 +789,25 @@ pub(crate) fn push_args(remote: &str, refspec: &str) -> Vec<String> {
     ]
 }
 
+const HTTPS_SCHEME: &str = "https://";
+
+/// Devuelve la autoridad de una URL `https://` sin distinguir mayúsculas en el
+/// esquema, o `None` si no es https. El host se normaliza al construir el
+/// ámbito del header, no aquí.
+fn https_authority(remote_url: &str) -> Option<&str> {
+    let scheme = remote_url.get(..HTTPS_SCHEME.len())?;
+    if !scheme.eq_ignore_ascii_case(HTTPS_SCHEME) {
+        return None;
+    }
+    let rest = &remote_url[HTTPS_SCHEME.len()..];
+    Some(rest.split(['/', '?', '#']).next().unwrap_or(rest))
+}
+
 /// `true` si una URL https lleva userinfo (`usuario[:token]@host`). No
-/// devuelve ni registra la URL ni las credenciales.
+/// devuelve ni registra la URL ni las credenciales. El esquema se compara sin
+/// distinguir mayúsculas (`HTTPS://`, `Https://`).
 pub(crate) fn remote_url_has_embedded_credentials(remote_url: &str) -> bool {
-    let Some(rest) = remote_url.strip_prefix("https://") else {
-        return false;
-    };
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or(rest);
-    authority.contains('@')
+    https_authority(remote_url).is_some_and(|authority| authority.contains('@'))
 }
 
 /// Construye las variables de entorno GIT_CONFIG_* que inyectan el token de
@@ -811,18 +822,22 @@ pub fn authenticated_git_env(
     token: &str,
 ) -> Result<Vec<(String, String)>> {
     let token = token.trim();
-    if token.is_empty() || !remote_url.starts_with("https://") {
+    if token.is_empty() {
         return Ok(prev_entries.to_vec());
     }
-    let after = &remote_url["https://".len()..];
-    // El userinfo solo puede aparecer en la autoridad, antes del primer `/`,
-    // `?` o `#`; así un `@` en la ruta no se confunde con credenciales.
-    let authority = after.split(['/', '?', '#']).next().unwrap_or(after);
+    // El esquema se compara sin distinguir mayúsculas. El userinfo solo puede
+    // aparecer en la autoridad, antes del primer `/`, `?` o `#`; así un `@` en
+    // la ruta no se confunde con credenciales.
+    let Some(authority) = https_authority(remote_url) else {
+        return Ok(prev_entries.to_vec());
+    };
     let host_port = authority.rsplit('@').next().unwrap_or(authority);
     if host_port.is_empty() {
         return Err("invalid remote url: missing host".to_string());
     }
-    let base = format!("https://{}/", host_port);
+    // Normaliza el host (incluido el puerto) para que HTTPS://Host y
+    // https://host compartan el mismo ámbito de `http.<url>.extraHeader`.
+    let base = format!("https://{}/", host_port.to_ascii_lowercase());
 
     let auth_value = format!(
         "Authorization: Basic {}",
@@ -1167,6 +1182,53 @@ mod authenticated_env_tests {
             "https://host/repo.git"
         ));
         assert!(!remote_url_has_embedded_credentials("git@host:repo.git"));
+    }
+
+    #[test]
+    fn esquema_https_en_mayusculas_se_normaliza() {
+        let remote_url = "HTTPS://user:SECRET@Host:8443/r.git";
+        let token = "SECRET";
+
+        // El push sigue yendo por NOMBRE: ni la URL ni el SECRET van en argv.
+        let args = push_args("origin", "main");
+        for arg in &args {
+            assert!(!arg.contains("SECRET"), "credencial en argv: {arg}");
+            assert!(!arg.contains("user:"), "userinfo en argv: {arg}");
+            assert!(!arg.contains("@Host"), "host con userinfo en argv: {arg}");
+        }
+
+        let envs = authenticated_git_env(0, &[], remote_url, token).unwrap();
+        for (k, v) in &envs {
+            assert!(
+                !k.contains("SECRET") && !v.contains("SECRET"),
+                "credencial en entorno: {k}={v}"
+            );
+            assert!(
+                !k.contains("user:") && !v.contains("user:"),
+                "userinfo en entorno: {k}={v}"
+            );
+            assert!(
+                !k.contains("@Host") && !v.contains("@Host"),
+                "host sin normalizar en entorno: {k}={v}"
+            );
+        }
+        let key = envs
+            .iter()
+            .find(|(k, _)| k == "GIT_CONFIG_KEY_0")
+            .map(|(_, v)| v.as_str())
+            .expect("header key");
+        assert_eq!(key, "http.https://host:8443/.extraHeader");
+        assert!(remote_url_has_embedded_credentials(remote_url));
+
+        // Variante con esquema capitalizado de forma mixta y sin userinfo.
+        let mixed = authenticated_git_env(0, &[], "Https://host/r.git", token).unwrap();
+        let mixed_key = mixed
+            .iter()
+            .find(|(k, _)| k == "GIT_CONFIG_KEY_0")
+            .map(|(_, v)| v.as_str())
+            .expect("header key mixto");
+        assert_eq!(mixed_key, "http.https://host/.extraHeader");
+        assert!(!remote_url_has_embedded_credentials("Https://host/r.git"));
     }
 
     #[test]

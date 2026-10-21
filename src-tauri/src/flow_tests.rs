@@ -1677,8 +1677,8 @@ async fn push_con_credenciales_previas_no_filtran_el_token_en_los_mensajes() {
         );
     }
 
-    // (b) Con un remoto local (no https) el helper devuelve None: se empuja la
-    // URL original sin tocar nada y el push sale bien.
+    // (b) Con un remoto local (no https) el helper devuelve las previas sin
+    // cambios; el push va por NOMBRE del remoto y sale bien.
     let remoto_bare = fx.tmp.path().join("remoto.git");
     fs::create_dir_all(&remoto_bare).unwrap();
     git_ok(&remoto_bare, &["init", "--bare", "-q"]);

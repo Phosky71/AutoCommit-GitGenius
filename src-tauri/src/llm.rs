@@ -30,7 +30,7 @@ EXPECTED OUTPUT FORMAT:
 feat(settings): add git PAT input to enable silent background push
 
 - src/config.rs: add git_token field to AppConfig state
-- src/git.rs: inject token into git remote url to bypass credential helper
+- src/git.rs: pass the git token via GIT_CONFIG_* and push by remote name
 - js/settings.js: add UI input to securely save and load the token
 "#;
 

@@ -102,4 +102,32 @@ mod tests {
             r#"<meta name="viewport" content="width=device-width">"#
         ));
     }
+
+    #[test]
+    fn no_hay_mojibake_en_fuentes_rust() {
+        // Escapes \u{...} para que este propio test no se detecte a sí mismo.
+        let malas = ["\u{00C3}", "\u{00C2}", "\u{00E2}\u{20AC}", "\u{FFFD}"];
+        let fuentes = [
+            ("audit_checks.rs", include_str!("audit_checks.rs")),
+            ("commands.rs", include_str!("commands.rs")),
+            ("config.rs", include_str!("config.rs")),
+            ("flow_tests.rs", include_str!("flow_tests.rs")),
+            ("git.rs", include_str!("git.rs")),
+            ("llm.rs", include_str!("llm.rs")),
+            ("main.rs", include_str!("main.rs")),
+            ("timer.rs", include_str!("timer.rs")),
+            ("utils_diff.rs", include_str!("utils_diff.rs")),
+        ];
+        for (nombre, contenido) in fuentes {
+            for (n, linea) in contenido.lines().enumerate() {
+                for mala in malas {
+                    assert!(
+                        !linea.contains(mala),
+                        "mojibake en {nombre}:{}: {linea}",
+                        n + 1
+                    );
+                }
+            }
+        }
+    }
 }

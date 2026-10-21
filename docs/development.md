@@ -76,10 +76,10 @@ El workflow `.github/workflows/ci.yml` se ejecuta en `pull_request` y en `push` 
 - `test-windows`: `cargo test` (hay rutas y hooks sensibles al SO).
 - `cargo-audit`: job aparte, no bloqueante (`continue-on-error: true`), con el resultado visible.
 
-Concurrencia con cancelación y permisos mínimos (`contents: read`). Caché de cargo con `Swatinem/rust-cache` fijado por SHA.
+Concurrencia con cancelaciÃ³n y permisos mÃ­nimos (`contents: read`). CachÃ© de cargo con `Swatinem/rust-cache` fijado por SHA.
 
-El step `Validate versions` (`scripts/validate-versions.cjs`) compara `package.json`, `src-tauri/tauri.conf.json` y `src-tauri/Cargo.toml` (y el tag cuando aplica) y falla si difieren; se usa también en `release.yml` antes de construir.
+El step `Validate versions` (`scripts/validate-versions.cjs`) compara `package.json`, `src-tauri/tauri.conf.json` y `src-tauri/Cargo.toml` (y el tag cuando aplica) y falla si difieren; se usa tambiÃ©n en `release.yml` antes de construir.
 
-Los workflows fijan las actions por SHA (con comentario de versión) y la toolchain de Rust a `1.99.1`. Las dependencias de Tauri en `Cargo.toml` permiten actualizaciones a nivel de patch (`2.10`, `2.7`, `2.6`).
+Los workflows fijan las actions por SHA (con comentario de versiÃ³n) y la toolchain de Rust a `1.99.1`. Las dependencias de Tauri en `Cargo.toml` permiten actualizaciones a nivel de patch (`2.10`, `2.7`, `2.6`).
 
 `.gitea/workflows/runner-test.yml` es solo un smoke test manual (`workflow_dispatch`) del runner de Gitea Actions.

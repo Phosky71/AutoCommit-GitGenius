@@ -1040,6 +1040,48 @@ mod stderr_redact_tests {
     }
 
     #[test]
+    fn token_con_y_sin_usuario_y_percent_encoded() {
+        // Token con usuario previo en la URL
+        let s1 =
+            "fatal: unable to access 'https://olduser:oldpass@host.example.com/repo.git/': 403";
+        let out1 = redact_git_stderr(s1, "newtok");
+        assert!(out1.contains("[git-url-redacted]"), "{}", out1);
+        assert!(!out1.contains("olduser") && !out1.contains("oldpass"));
+
+        // Token con caracteres percent-encoded (%2F) en el remoto
+        let s2 = "fatal: unable to access 'https://tok%2Fen@host.example.com/r.git/': denied";
+        let out2 = redact_git_stderr(s2, "tok%2Fen");
+        assert!(out2.contains("[git-url-redacted]"), "{}", out2);
+        assert!(!out2.contains("tok%2Fen"), "{}", out2);
+
+        // Sin usuario previo: solo el token inyectado
+        let s3 = "fatal: unable to access 'https://tokonly@h.example.com/r.git/': 401";
+        let out3 = redact_git_stderr(s3, "tokonly");
+        assert!(out3.contains("[git-url-redacted]"), "{}", out3);
+        assert!(!out3.contains("tokonly"), "{}", out3);
+    }
+
+    #[test]
+    fn varias_urls_en_un_mismo_mensaje() {
+        let s = "push a https://a:secret1@h1/r.git/ fallo; tambien https://b:secret2@h2/r2.git/ dio 500";
+        let out = redact_git_stderr(s, "");
+        assert_eq!(out.matches("[git-url-redacted]").count(), 2, "{}", out);
+        assert!(!out.contains("secret1") && !out.contains("secret2"));
+        assert!(!out.contains("h1") && !out.contains("h2"));
+    }
+
+    #[test]
+    fn url_sin_credenciales_intacta_y_texto_alrededor() {
+        let s = "info: redirected to https://example.com/orig/repo.git/ (sin creds)";
+        assert_eq!(redact_git_stderr(s, ""), s);
+        // URL sin creds seguida de otra con creds: solo la segunda se enmascara
+        let s2 = "see https://plain.example.com/x and https://u:p@secret.example.com/y";
+        let out = redact_git_stderr(s2, "");
+        assert!(out.contains("https://plain.example.com/x"), "{}", out);
+        assert!(out.contains("[git-url-redacted]"), "{}", out);
+        assert!(!out.contains("secret.example.com"), "{}", out);
+    }
+    #[test]
     fn stderr_se_trunca_en_frontera_utf8() {
         // 499 bytes ASCII + un carácter de 3 bytes: el corte a 500 caería
         // dentro del carácter; debe retroceder a frontera sin panic.

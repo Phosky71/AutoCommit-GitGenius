@@ -1104,6 +1104,71 @@ mod git_run_tests {
     }
 }
 
+// ---------- Tests de authenticated_git_env (AUD-013) ----------
+
+#[cfg(test)]
+mod authenticated_env_tests {
+    use super::authenticated_git_env;
+
+    #[test]
+    fn non_https_devuelve_sin_header() {
+        let envs = authenticated_git_env("ssh://git@host/repo.git", "tok").unwrap();
+        assert!(envs.is_empty());
+    }
+
+    #[test]
+    fn https_genera_header_por_host() {
+        let envs = authenticated_git_env("https://github.com/o/r.git", "tok").unwrap();
+        assert!(!envs.is_empty());
+        let joined = envs
+            .iter()
+            .map(|(k, v)| format!("{}={}", k, v))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(joined.contains("http.https://github.com/.extraHeader"));
+        assert!(joined.contains("GIT_CONFIG_COUNT"));
+        assert!(!joined.contains("GIT_TRACE"));
+    }
+
+    #[test]
+    fn preserva_git_config_count_previo() {
+        std::env::set_var("GIT_CONFIG_COUNT", "2");
+        let envs = authenticated_git_env("https://github.com/o/r.git", "tok").unwrap();
+        std::env::remove_var("GIT_CONFIG_COUNT");
+        let count = envs
+            .iter()
+            .find(|(k, _)| k == "GIT_CONFIG_COUNT")
+            .unwrap()
+            .1
+            .clone();
+        assert_eq!(count, "5");
+        assert!(envs.iter().any(|(k, _)| k == "GIT_CONFIG_KEY_2"));
+    }
+
+    #[test]
+    fn git_config_count_invalido_da_error() {
+        std::env::set_var("GIT_CONFIG_COUNT", "no-es-numero");
+        let res = authenticated_git_env("https://github.com/o/r.git", "tok");
+        std::env::remove_var("GIT_CONFIG_COUNT");
+        assert!(res.is_err());
+    }
+}
+
+#[cfg(test)]
+mod redact_base64_tests {
+    use super::redact_git_stderr;
+
+    #[test]
+    fn enmascara_forma_base64() {
+        let token = "tok123";
+        let b64 = super::base64_encode(&format!("x-access-token:{}", token));
+        let stderr = format!("header {}", b64);
+        let out = redact_git_stderr(&stderr, token);
+        assert!(!out.contains(&b64));
+        assert!(out.contains("[redacted]"));
+    }
+}
+
 // ---------- Tests de redacción de stderr (AUD-018) ----------
 
 #[cfg(all(test, target_os = "windows"))]

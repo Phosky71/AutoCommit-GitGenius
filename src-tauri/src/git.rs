@@ -140,36 +140,6 @@ pub fn mensaje_index_lock(repo: &str) -> Option<String> {
     }
 }
 
-// FIX AUD-006: construcción única de la URL de remoto con token inyectado.
-// Antes había dos implementaciones divergentes: git.rs descartaba las
-// credenciales previas de la URL (`usuario@` / `usuario:pass@`) y
-// confirm_commit hacía un `replacen("https://", ...)` que con un remoto
-// `https://usuario@host/...` producía una URL malformada
-// (`https://token@usuario@host/...`) y un push roto solo en el flujo manual.
-//
-/// Devuelve `Some(url)` solo cuando conviene inyectar el token (remoto `https://`
-/// y token no vacío); `None` en cualquier otro caso (ssh:/file:/git://, sin
-/// esquema, token vacío o blanco) — el que llama conserva la URL original.
-/// Si la URL ya traía credenciales se descartan antes de inyectar las
-/// nuestras (el host de una URL https no contiene '@', por lo que el primer
-/// '@' marca el fin de las credenciales previas).
-#[allow(dead_code)]
-pub fn build_authenticated_remote(url: &str, token: &str) -> Option<String> {
-    let token = token.trim();
-    if token.is_empty() || !url.starts_with("https://") {
-        return None;
-    }
-    let without_scheme = &url["https://".len()..];
-    let host_and_path = match without_scheme.find('@') {
-        Some(idx) => &without_scheme[idx + 1..],
-        None => without_scheme,
-    };
-    if host_and_path.is_empty() {
-        return None; // "https://" sin host: no hay destino ni que inyectar
-    }
-    Some(format!("https://{}@{}", token, host_and_path))
-}
-
 // FIX AUD-012: nombres de ref que se pasan a `git tag` / `git push` validados
 // antes de llegar a git. Además del separador `--` (el que llama siempre lo
 // añade), se rechaza de raíz lo que git no aceptaría como nombre de ref o lo
@@ -200,75 +170,6 @@ pub fn is_valid_ref_name(name: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::build_authenticated_remote as b;
-
-    #[test]
-    fn https_normal_inyecta_el_token() {
-        assert_eq!(
-            b("https://github.com/orig/repo.git", "tokento"),
-            Some("https://tokento@github.com/orig/repo.git".to_string())
-        );
-    }
-
-    #[test]
-    fn https_con_usuario_previo_las_descarta_y_no_duplica_credenciales() {
-        // BUG AUD-006: con usuario previo el replacen producía
-        // "https://token@usuario@host/..." malformada.
-        assert_eq!(
-            b("https://usuario@github.com/orig/repo.git", "tokento"),
-            Some("https://tokento@github.com/orig/repo.git".to_string())
-        );
-        assert_eq!(
-            b(
-                "https://usuario:contrasena@github.com/orig/repo.git",
-                "tokento"
-            ),
-            Some("https://tokento@github.com/orig/repo.git".to_string())
-        );
-    }
-
-    #[test]
-    fn token_con_blancos_se_recorta() {
-        assert_eq!(
-            b("https://github.com/orig/repo.git", "  tokento  "),
-            Some("https://tokento@github.com/orig/repo.git".to_string())
-        );
-    }
-
-    #[test]
-    fn token_vacio_o_blanco_no_inyecta_nada() {
-        assert_eq!(b("https://github.com/orig/repo.git", ""), None);
-        assert_eq!(b("https://github.com/orig/repo.git", "   "), None);
-    }
-
-    #[test]
-    fn urls_sin_https_se_devuelven_intactas_como_none() {
-        // ssh://, file:// y git:// no van por https: ninguna inyección
-        assert_eq!(b("git@github.com:orig/repo.git", "tokento"), None);
-        assert_eq!(b("ssh://git@github.com/orig/repo.git", "tokento"), None);
-        assert_eq!(b("file:///C:/remoto.git", "tokento"), None);
-        assert_eq!(b("git://github.com/orig/repo.git", "tokento"), None);
-        assert_eq!(b("http://github.com/orig/repo.git", "tokento"), None);
-        assert_eq!(b("", "tokento"), None);
-    }
-
-    #[test]
-    fn la_url_construida_nunca_arrastro_credenciales_previas() {
-        // El helper solo construye la URL; los mensajes de error del push son
-        // literales sin URL (se comprueba de punta a punta en flow_tests::
-        // push_con_credenciales_previas_no_filtran_el_token). Aquí se cubre
-        // por contrato que ningún resultado arrastra las credenciales viejas.
-        for url in [
-            "https://usuario@github.com/orig/repo.git",
-            "https://usuario:pass@github.com/orig/repo.git",
-        ] {
-            let out = b(url, "tokento").expect("https con token");
-            assert!(out.starts_with("https://tokento@"), "{}", out);
-            assert!(!out.contains("@usuario"), "{}", out);
-            assert!(!out.contains("usuario:pass"), "{}", out);
-        }
-    }
-
     #[test]
     fn nombres_de_ref_validos_pasan() {
         for valido in ["main", "origin", "feature/xyz", "v1.2.3", "release-2"] {

@@ -82,5 +82,5 @@ La escritura es atómica (tmp + rename) y los campos añadidos con posterioridad
 ## Seguridad
 
 - Las API keys y el token de Git se almacenan **en texto plano** en el config local; es una decisión documentada para un app de escritorio local-first.
-- `tauri.conf.json` tiene `csp: null` ( WebView embebido sin contenido remoto). Capabilities de Tauri v2 restringidas en `src-tauri/capabilities/default.json`.
-- El token Git solo se usa para inyectar la URL del remote en el push; no se envía a los proveedores LLM.
+- `tauri.conf.json` define una CSP mínima (`default-src 'self'`, sin `unsafe-eval`); la feature `devtools` solo está disponible en builds de debug. Capabilities de Tauri v2 restringidas en `src-tauri/capabilities/default.json`.
+- El token Git ya no se inyecta en la URL del remote: se pasa al proceso hijo mediante `GIT_CONFIG_COUNT/KEY/VALUE` (`http.extraHeader` con `Authorization: Basic ...`), por lo que no aparece en argv ni en `.git/config`. Requiere Git >= 2.31 (verificado en tiempo de ejecución con `git --version`); si no se cumple, el push falla con un error claro y no hay fallback a la URL con token. La redacción de stderr (`redact_git_stderr`) sigue activa como segunda barrera.

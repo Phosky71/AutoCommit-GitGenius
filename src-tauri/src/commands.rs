@@ -242,34 +242,37 @@ pub async fn confirm_commit(
                 "{} (⚠️ Push skipped: invalid remote or branch name)",
                 final_message
             );
+        } else if !crate::git::supports_git_config_env() {
+            final_message = format!(
+                "{} (⚠️ Push failed: Git >= 2.31 is required for secure credential passing)",
+                final_message
+            );
         } else {
-            let mut push_args = Vec::new();
             let mut target_remote = push_remote.clone();
-
-            // Usamos vec! para evitar el error [E0282] de tipos en el array
             let remote_args = vec!["remote", "get-url", "--", &push_remote];
             if let Ok(out) = run_git(&path, remote_args, &[], GIT_DEFAULT_TIMEOUT).await {
                 let url = String::from_utf8_lossy(&out.stdout).trim().to_string();
-                // FIX AUD-006: misma construcción de URL con token que el timer
-                // (builder único en git.rs). El replacen anterior dejaba remotos
-                // con credenciales previas como "https://token@usuario@host/..."
-                // y el push manual fallaba pese a un token válido.
-                if let Some(con_token) = crate::git::build_authenticated_remote(&url, &git_token) {
-                    target_remote = con_token;
-                    push_args.push("-c".to_string());
-                    push_args.push("credential.helper=".to_string());
+                if !url.is_empty() {
+                    target_remote = url;
                 }
             }
 
-            push_args.push("push".to_string());
-            push_args.push(target_remote.clone());
+            let auth_value = format!(
+                "Authorization: Basic {}",
+                crate::git::base64_encode(&format!("x-access-token:{}", git_token.trim()))
+            );
 
             // Hacemos el push de la rama (FIX AUD-012: `--` antes del nombre)
-            let mut branch_args = push_args.clone();
+            let mut branch_args = vec!["push".to_string(), target_remote.clone()];
             branch_args.push("--".to_string());
             branch_args.push(push_branch.clone());
 
-            let push_out = run_git(&path, &branch_args, &[], GIT_PUSH_TIMEOUT)
+            let envs = [
+                ("GIT_CONFIG_COUNT", "1"),
+                ("GIT_CONFIG_KEY_0", "http.extraHeader"),
+                ("GIT_CONFIG_VALUE_0", auth_value.as_str()),
+            ];
+            let push_out = run_git(&path, &branch_args, &envs, GIT_PUSH_TIMEOUT)
                 .await
                 .map_err(|e| format!("Git push error: {}", e))?;
 
@@ -282,12 +285,11 @@ pub async fn confirm_commit(
                 // FIX AUD-005: solo se intenta el push del tag si su creación
                 // funcionó (la rama ya se pudo empujar)
                 if let Some(t) = &tag {
-                    // Hacemos el push del tag (FIX AUD-012: `--` antes del nombre)
-                    let mut tag_args = push_args.clone();
+                    let mut tag_args = vec!["push".to_string(), target_remote.clone()];
                     tag_args.push("--".to_string());
                     tag_args.push(t.clone());
 
-                    let push_tag_out = run_git(&path, &tag_args, &[], GIT_PUSH_TIMEOUT)
+                    let push_tag_out = run_git(&path, &tag_args, &envs, GIT_PUSH_TIMEOUT)
                         .await
                         .map_err(|e| format!("Git push tag error: {}", e))?;
 

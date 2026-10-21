@@ -168,7 +168,7 @@ Repositories can be reordered by **drag & drop** or with ordering buttons, and *
 
 ### Silent background push
 
-A Git token can be configured in Settings for repositories with push enabled. The token is injected into the remote URL during push, so pushing happens silently in the background without interactive credentials or a configured credential helper.
+A Git token can be configured in Settings for repositories with push enabled. The token is passed to `git push` through the `GIT_CONFIG_COUNT/KEY/VALUE` environment variables (`http.extraHeader` with `Authorization: Basic ...`), so it never appears in the process command line or in `.git/config`; pushing happens silently in the background without interactive credentials or a configured credential helper. Requires Git >= 2.31.
 
 ### Three commit generation modes
 
@@ -242,7 +242,7 @@ The desktop interface supports light and dark themes, with the current selection
 11. Apply the commit prefix if one is configured.
 12. If **Human-in-the-Loop** is enabled: stop, return the pending approval to the frontend, bring the window to the foreground.
 13. If HITL is disabled: run `git commit -m "<message>"`.
-14. If push is enabled: run `git push <remote> <branch>`, injecting the configured Git token into the remote URL.
+14. If push is enabled: run `git push <remote> <branch>`, passing the configured Git token via `GIT_CONFIG_COUNT/KEY/VALUE` (`http.extraHeader`), never in argv.
 
 ### Fallback behavior
 
@@ -600,7 +600,7 @@ Los repositorios se pueden reordenar con **drag & drop** o con botones de orden,
 
 ### Push silencioso en background
 
-Se puede configurar un token de Git en Settings para los repositorios con push habilitado. El token se inyecta en la URL del remote durante el push, de forma que el push ocurre silenciosamente sin credenciales interactivas ni credential helper configurado.
+Se puede configurar un token de Git en Settings para los repositorios con push habilitado. El token se pasa a `git push` mediante las variables de entorno `GIT_CONFIG_COUNT/KEY/VALUE` (`http.extraHeader` con `Authorization: Basic ...`), de forma que no aparece en la línea de comandos del proceso ni en `.git/config`; el push ocurre silenciosamente sin credenciales interactivas ni credential helper configurado. Requiere Git >= 2.31.
 
 ### Tres modos de generación
 
@@ -662,7 +662,7 @@ El historial se puede filtrar por repositorio y tipo, y exportar como **CSV** o 
 11. Aplica el prefijo de commit si está configurado.
 12. Si **Human-in-the-Loop** está activo: detiene el flujo, devuelve la aprobación pendiente al frontend y trae la ventana al primer plano.
 13. Si HITL está desactivado: ejecuta `git commit -m "<mensaje>"`.
-14. Si el push está habilitado: ejecuta `git push <remote> <branch>`, inyectando el token de Git configurado en la URL del remote.
+14. Si el push está habilitado: ejecuta `git push <remote> <branch>`, pasando el token de Git configurado mediante `GIT_CONFIG_COUNT/KEY/VALUE` (`http.extraHeader`), nunca en argv.
 
 ### Fallback
 

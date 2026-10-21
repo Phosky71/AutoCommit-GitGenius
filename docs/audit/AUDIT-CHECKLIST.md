@@ -115,8 +115,8 @@ Checklist de hallazgos de `docs/audit/AUDIT-REPORT.md` para ir marcando conforme
       - Pendiente fase 2 (no incluido): commands.rs (inspección/tag/push
         manual, dialog en :382) y bloque ai de timer.rs; dialog blocking
         pick_folder.
-- [ ] AUD-011 `csp: null` + devtools en release + atributos sin escapar (`tauri.conf.json`, `Cargo.toml:7`, `repos.js`)
-- [ ] AUD-013 git_token en la línea de comandos del push (`git.rs:315-327`, `commands.rs:156-170`)
+- [x] AUD-011 `csp: null` + devtools en release + atributos sin escapar (`tauri.conf.json`, `Cargo.toml:7`, `repos.js`)
+- [x] AUD-013 git_token en la línea de comandos del push (`git.rs:315-327`, `commands.rs:156-170`)
 - [ ] AUD-021 max_tokens=256 fijo y sin manejo de 429 (`llm.rs:103, 127`)
 - [ ] AUD-022 Diffs con secretos enviados a LLM cloud sin filtros (`git.rs:99-103`)
 - [ ] AUD-024 Secretos en texto plano + devtools en capabilities (`config.rs`, `capabilities/default.json`)

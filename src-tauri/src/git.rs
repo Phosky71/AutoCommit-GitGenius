@@ -750,40 +750,42 @@ pub async fn run_commit_internal(
                 "{} (⚠️ Push skipped: invalid remote or branch name)",
                 clean_message
             );
+        } else if !crate::git::supports_git_config_env() {
+            clean_message = format!(
+                "{} (⚠️ Push failed: Git >= 2.31 is required for secure credential passing)",
+                clean_message
+            );
         } else {
-            let mut push_args = Vec::new();
             let mut target_remote = push_remote.to_string();
-
             let remote_args = ["remote", "get-url", "--", push_remote];
             if let Ok(out) = run_git(path, remote_args, &[], GIT_DEFAULT_TIMEOUT).await {
                 let url = String::from_utf8_lossy(&out.stdout).trim().to_string();
-                // FIX AUD-006: construcción única de la URL con token (gestiona
-                // credenciales previas y esquemas no https de forma idéntica
-                // al flujo manual de confirm_commit).
-                if let Some(con_token) = build_authenticated_remote(&url, git_token) {
-                    target_remote = con_token;
-                    push_args.push("-c".to_string());
-                    push_args.push("credential.helper=".to_string());
+                if !url.is_empty() {
+                    target_remote = url;
                 }
             }
 
-            push_args.push("push".to_string());
-            push_args.push(target_remote);
-            // FIX AUD-012: separador de fin de opciones, la rama no puede
-            // interpretarse como flag de git
-            push_args.push("--".to_string());
-            push_args.push(push_branch.to_string());
+            // FIX AUD-013: el token NO va en argv. Se pasa por
+            // GIT_CONFIG_COUNT/KEY/VALUE (http.extraHeader) al proceso hijo.
+            let auth_value = format!(
+                "Authorization: Basic {}",
+                crate::git::base64_encode(&format!("x-access-token:{}", git_token.trim()))
+            );
 
-            // FIX AUD-007: el push va por run_git con timeout largo
-            // (GIT_PUSH_TIMEOUT, 5 min) sin bloquear el worker de Tokio.
-            let push_out = run_git(path, &push_args, &[], GIT_PUSH_TIMEOUT)
+            let mut branch_args = vec!["push".to_string(), target_remote.clone()];
+            branch_args.push("--".to_string());
+            branch_args.push(push_branch.to_string());
+
+            let envs = [
+                ("GIT_CONFIG_COUNT", "1"),
+                ("GIT_CONFIG_KEY_0", "http.extraHeader"),
+                ("GIT_CONFIG_VALUE_0", auth_value.as_str()),
+            ];
+            let push_out = run_git(path, &branch_args, &envs, GIT_PUSH_TIMEOUT)
                 .await
                 .map_err(|e| format!("Git push error: {e}"))?;
 
             if !push_out.status.success() {
-                // FIX AUD-018: la causa real del fracaso en el mensaje (stderr
-                // enmascarado: puede reproducir la URL con el token) en lugar
-                // de una causa asumida "Invalid Token or Branch".
                 let causa = stderr_resumen(&push_out, git_token);
                 clean_message = format!("{} (⚠️ Push failed: {causa})", clean_message);
             }
@@ -797,6 +799,65 @@ pub async fn run_commit_internal(
         diff_stats: Some(stats_public),
         pending_approval: None,
     })
+}
+
+// ---------- FIX AUD-013: credenciales fuera de la línea de comandos ----------
+
+/// Codifica en base64 estándar (con padding) sin dependencias nuevas.
+pub fn base64_encode(input: &str) -> String {
+    const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let bytes = input.as_bytes();
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b0 = chunk[0] as usize;
+        let b1 = chunk.get(1).copied().unwrap_or(0) as usize;
+        let b2 = chunk.get(2).copied().unwrap_or(0) as usize;
+        out.push(ALPHABET[b0 >> 2] as char);
+        out.push(ALPHABET[((b0 & 0x03) << 4) | (b1 >> 4)] as char);
+        if chunk.len() > 1 {
+            out.push(ALPHABET[((b1 & 0x0f) << 2) | (b2 >> 6)] as char);
+        } else {
+            out.push('=');
+        }
+        if chunk.len() > 2 {
+            out.push(ALPHABET[b2 & 0x3f] as char);
+        } else {
+            out.push('=');
+        }
+    }
+    out
+}
+
+/// Parsea `git --version` y devuelve (major, minor, patch) si es posible.
+pub fn git_version() -> Option<(u32, u32, u32)> {
+    let out = std::process::Command::new("git")
+        .arg("--version")
+        .output()
+        .ok()?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    let after = text.split("version").nth(1)?.trim();
+    let mut parts = after.split('.');
+    let major = parts.next()?.parse().ok()?;
+    let minor = parts.next()?.parse().ok()?;
+    let patch = parts
+        .next()
+        .and_then(|p| {
+            p.chars()
+                .take_while(|c| c.is_ascii_digit())
+                .collect::<String>()
+                .parse()
+                .ok()
+        })
+        .unwrap_or(0);
+    Some((major, minor, patch))
+}
+
+/// GIT_CONFIG_COUNT/KEY/VALUE (http.extraHeader) requiere Git >= 2.31.
+pub fn supports_git_config_env() -> bool {
+    match git_version() {
+        Some((maj, min, _)) => maj > 2 || (maj == 2 && min >= 31),
+        None => false,
+    }
 }
 
 // ---------- Tests del helper async (AUD-007 fase 1) ----------

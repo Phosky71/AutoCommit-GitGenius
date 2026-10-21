@@ -1,7 +1,7 @@
 use std::ffi::OsStr;
-use std::process::Output;
 #[cfg(test)]
 use std::process::Command;
+use std::process::Output;
 use std::time::Duration;
 
 #[cfg(target_os = "windows")]

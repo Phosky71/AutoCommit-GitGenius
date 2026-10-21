@@ -184,22 +184,29 @@ pub async fn timer_tick<R: tauri::Runtime>(
                 let _ = std::fs::write(&temp_index, &bytes);
             }
 
+            let idx_str = temp_index.to_string_lossy();
+            let envs = [("GIT_INDEX_FILE", idx_str.as_ref())];
             let ai_ready = 'ai_eval: {
                 // Staging sobre el índice temporal (no el real)
-                let staged_ok = crate::git::git_command(&path)
-                    .env("GIT_INDEX_FILE", &temp_index)
-                    .args(["add", "."])
-                    .status()
-                    .map(|s| s.success())
-                    .unwrap_or(false);
+                let staged_out = crate::git::run_git(
+                    &path,
+                    ["add", "."],
+                    &envs,
+                    crate::git::GIT_DEFAULT_TIMEOUT,
+                )
+                .await;
+                let staged_ok = staged_out.map(|o| o.status.success()).unwrap_or(false);
                 if !staged_ok {
                     break 'ai_eval Err("Failed to stage diff for AI evaluation".to_string());
                 }
 
-                let out = match crate::git::git_command(&path)
-                    .env("GIT_INDEX_FILE", &temp_index)
-                    .args(["diff", "--cached"])
-                    .output()
+                let out = match crate::git::run_git(
+                    &path,
+                    ["diff", "--cached"],
+                    &envs,
+                    crate::git::GIT_DEFAULT_TIMEOUT,
+                )
+                .await
                 {
                     Ok(o) => o,
                     Err(e) => break 'ai_eval Err(format!("Git diff error: {}", e)),

@@ -775,24 +775,18 @@ pub async fn run_commit_internal(
             // FIX AUD-013: el token NO va en argv. Se pasa por
             // GIT_CONFIG_COUNT/KEY/VALUE (http.<host>.extraHeader) al proceso hijo,
             // preservando entradas GIT_CONFIG_* preexistentes.
-            let prev_count = match std::env::var("GIT_CONFIG_COUNT") {
-                Ok(v) => match v.parse::<usize>() {
-                    Ok(n) => n,
-                    Err(_) => {
-                        clean_message = format!(
-                            "{} (Ã¢Å¡Â Ã¯Â¸Â Push failed: invalid GIT_CONFIG_COUNT: {:?})",
-                            clean_message, v
-                        );
-                        return Ok(CommitResult {
-                            repo_path: path.to_string(),
-                            message: clean_message,
-                            used_llm,
-                            diff_stats: Some(stats_public),
-                            pending_approval: None,
-                        });
-                    }
-                },
-                Err(_) => 0,
+            let prev_count = match crate::git::parse_git_config_count() {
+                Ok(n) => n,
+                Err(msg) => {
+                    clean_message = format!("{} (Push failed: {})", clean_message, msg);
+                    return Ok(CommitResult {
+                        repo_path: path.to_string(),
+                        message: clean_message,
+                        used_llm,
+                        diff_stats: Some(stats_public),
+                        pending_approval: None,
+                    });
+                }
             };
             let mut prev_entries = Vec::new();
             for i in 0..prev_count {
@@ -917,6 +911,17 @@ pub fn authenticated_git_env(
     ));
     envs.push((format!("GIT_CONFIG_VALUE_{}", idx), auth_value));
     Ok(envs)
+}
+
+/// Lee y valida `GIT_CONFIG_COUNT` del entorno del proceso.
+/// Devuelve 0 si no está definida; error claro si no es un entero no negativo válido.
+pub fn parse_git_config_count() -> Result<usize> {
+    match std::env::var("GIT_CONFIG_COUNT") {
+        Ok(v) => v
+            .parse::<usize>()
+            .map_err(|_| format!("invalid GIT_CONFIG_COUNT: {:?}", v)),
+        Err(_) => Ok(0),
+    }
 }
 
 /// Parsea `git --version` y devuelve (major, minor, patch) si es posible.
@@ -1197,6 +1202,52 @@ mod authenticated_env_tests {
         // El helper ya no lee el entorno; la validaciÃ³n ocurre en la capa llamante.
         let envs = authenticated_git_env(0, &[], "https://github.com/o/r.git", "tok").unwrap();
         assert!(!envs.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod parse_git_config_count_tests {
+    use super::parse_git_config_count;
+
+    #[test]
+    fn ausente_devuelve_cero() {
+        std::env::remove_var("GIT_CONFIG_COUNT");
+        assert_eq!(parse_git_config_count().unwrap(), 0);
+    }
+
+    #[test]
+    fn valido() {
+        std::env::set_var("GIT_CONFIG_COUNT", "3");
+        assert_eq!(parse_git_config_count().unwrap(), 3);
+        std::env::remove_var("GIT_CONFIG_COUNT");
+    }
+
+    #[test]
+    fn vacio_da_error() {
+        std::env::set_var("GIT_CONFIG_COUNT", "");
+        assert!(parse_git_config_count().is_err());
+        std::env::remove_var("GIT_CONFIG_COUNT");
+    }
+
+    #[test]
+    fn abc_da_error() {
+        std::env::set_var("GIT_CONFIG_COUNT", "abc");
+        assert!(parse_git_config_count().is_err());
+        std::env::remove_var("GIT_CONFIG_COUNT");
+    }
+
+    #[test]
+    fn negativo_da_error() {
+        std::env::set_var("GIT_CONFIG_COUNT", "-1");
+        assert!(parse_git_config_count().is_err());
+        std::env::remove_var("GIT_CONFIG_COUNT");
+    }
+
+    #[test]
+    fn desbordamiento_da_error() {
+        std::env::set_var("GIT_CONFIG_COUNT", "999999999999999999999");
+        assert!(parse_git_config_count().is_err());
+        std::env::remove_var("GIT_CONFIG_COUNT");
     }
 }
 

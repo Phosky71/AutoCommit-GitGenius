@@ -262,24 +262,18 @@ pub async fn confirm_commit(
             branch_args.push("--".to_string());
             branch_args.push(push_branch.clone());
 
-            let prev_count = match std::env::var("GIT_CONFIG_COUNT") {
-                Ok(v) => match v.parse::<usize>() {
-                    Ok(n) => n,
-                    Err(_) => {
-                        final_message = format!(
-                            "{} (⚠️ Push failed: invalid GIT_CONFIG_COUNT: {:?})",
-                            final_message, v
-                        );
-                        return Ok(CommitResult {
-                            repo_path: path.clone(),
-                            message: final_message,
-                            used_llm,
-                            diff_stats: None,
-                            pending_approval: None,
-                        });
-                    }
-                },
-                Err(_) => 0,
+            let prev_count = match crate::git::parse_git_config_count() {
+                Ok(n) => n,
+                Err(msg) => {
+                    final_message = format!("{} (Push failed: {})", final_message, msg);
+                    return Ok(CommitResult {
+                        repo_path: path.clone(),
+                        message: final_message,
+                        used_llm,
+                        diff_stats: None,
+                        pending_approval: None,
+                    });
+                }
             };
             let mut prev_entries = Vec::new();
             for i in 0..prev_count {

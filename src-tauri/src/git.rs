@@ -417,10 +417,13 @@ pub(crate) fn stderr_resumen(out: &Output, git_token: &str) -> String {
 pub(crate) fn redact_git_stderr(stderr: &str, git_token: &str) -> String {
     let sin_urls = quitar_urls_con_credenciales(stderr);
     if git_token.trim().is_empty() {
-        sin_urls
-    } else {
-        sin_urls.replace(git_token.trim(), "[redacted]")
+        return sin_urls;
     }
+    let token = git_token.trim();
+    let mut out = sin_urls.replace(token, "[redacted]");
+    let b64 = base64_encode(&format!("x-access-token:{}", token));
+    out = out.replace(&b64, "[redacted]");
+    out
 }
 
 /// Reemplaza cada URL con credenciales (`esquema://algo@host/...`) por
@@ -766,22 +769,28 @@ pub async fn run_commit_internal(
             }
 
             // FIX AUD-013: el token NO va en argv. Se pasa por
-            // GIT_CONFIG_COUNT/KEY/VALUE (http.extraHeader) al proceso hijo.
-            let auth_value = format!(
-                "Authorization: Basic {}",
-                crate::git::base64_encode(&format!("x-access-token:{}", git_token.trim()))
-            );
-
+            // GIT_CONFIG_COUNT/KEY/VALUE (http.<host>.extraHeader) al proceso hijo,
+            // preservando entradas GIT_CONFIG_* preexistentes.
+            let envs = match crate::git::authenticated_git_env(&target_remote, git_token) {
+                Ok(e) => e,
+                Err(msg) => {
+                    clean_message = format!("{} (⚠️ Push failed: {msg})", clean_message);
+                    return Ok(CommitResult {
+                        repo_path: path.to_string(),
+                        message: clean_message,
+                        used_llm,
+                        diff_stats: Some(stats_public),
+                        pending_approval: None,
+                    });
+                }
+            };
             let mut branch_args = vec!["push".to_string(), target_remote.clone()];
             branch_args.push("--".to_string());
             branch_args.push(push_branch.to_string());
 
-            let envs = [
-                ("GIT_CONFIG_COUNT", "1"),
-                ("GIT_CONFIG_KEY_0", "http.extraHeader"),
-                ("GIT_CONFIG_VALUE_0", auth_value.as_str()),
-            ];
-            let push_out = run_git(path, &branch_args, &envs, GIT_PUSH_TIMEOUT)
+            let env_refs: Vec<(&str, &str)> =
+                envs.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+            let push_out = run_git(path, &branch_args, &env_refs, GIT_PUSH_TIMEOUT)
                 .await
                 .map_err(|e| format!("Git push error: {e}"))?;
 
@@ -826,6 +835,58 @@ pub fn base64_encode(input: &str) -> String {
         }
     }
     out
+}
+
+/// Construye las variables de entorno GIT_CONFIG_* que inyectan el token de
+/// Git como `http.<url-base>.extraHeader`, sin tocar la línea de comandos ni
+/// `.git/config`. Preserva entradas GIT_CONFIG_* preexistentes (a partir del
+/// índice indicado por GIT_CONFIG_COUNT). Solo tiene efecto para remotos https;
+/// para otros esquemas devuelve un vector vacío (sin header). Si
+/// GIT_CONFIG_COUNT no es un entero válido, devuelve error.
+pub fn authenticated_git_env(
+    remote_url: &str,
+    token: &str,
+) -> Result<Vec<(String, String)>, String> {
+    let token = token.trim();
+    if token.is_empty() {
+        return Ok(Vec::new());
+    }
+    if !remote_url.starts_with("https://") {
+        // Sin header para esquemas no https (ssh, file, etc.).
+        return Ok(Vec::new());
+    }
+    let after = &remote_url["https://".len()..];
+    let host_part = after.rsplit('@').next().unwrap_or(after);
+    let host_port = host_part.split(['/', '?', '#']).next().unwrap_or(host_part);
+    if host_port.is_empty() {
+        return Err("invalid remote url: missing host".to_string());
+    }
+    let base = format!("https://{}/", host_port);
+
+    let existing_count = match std::env::var("GIT_CONFIG_COUNT") {
+        Ok(v) => v
+            .parse::<usize>()
+            .map_err(|_| format!("invalid GIT_CONFIG_COUNT: {:?}", v))?,
+        Err(_) => 0,
+    };
+
+    let auth_value = format!(
+        "Authorization: Basic {}",
+        base64_encode(&format!("x-access-token:{}", token))
+    );
+
+    let mut envs = Vec::new();
+    envs.push((
+        "GIT_CONFIG_COUNT".to_string(),
+        (existing_count + 3).to_string(),
+    ));
+    let idx = existing_count;
+    envs.push((
+        format!("GIT_CONFIG_KEY_{}", idx),
+        format!("http.{}.extraHeader", base),
+    ));
+    envs.push((format!("GIT_CONFIG_VALUE_{}", idx), auth_value));
+    Ok(envs)
 }
 
 /// Parsea `git --version` y devuelve (major, minor, patch) si es posible.

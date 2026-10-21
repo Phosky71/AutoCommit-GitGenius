@@ -257,22 +257,26 @@ pub async fn confirm_commit(
                 }
             }
 
-            let auth_value = format!(
-                "Authorization: Basic {}",
-                crate::git::base64_encode(&format!("x-access-token:{}", git_token.trim()))
-            );
-
             // Hacemos el push de la rama (FIX AUD-012: `--` antes del nombre)
             let mut branch_args = vec!["push".to_string(), target_remote.clone()];
             branch_args.push("--".to_string());
             branch_args.push(push_branch.clone());
 
-            let envs = [
-                ("GIT_CONFIG_COUNT", "1"),
-                ("GIT_CONFIG_KEY_0", "http.extraHeader"),
-                ("GIT_CONFIG_VALUE_0", auth_value.as_str()),
-            ];
-            let push_out = run_git(&path, &branch_args, &envs, GIT_PUSH_TIMEOUT)
+            let mut auth_error: Option<String> = None;
+            let envs = match crate::git::authenticated_git_env(&target_remote, &git_token) {
+                Ok(e) => e,
+                Err(msg) => {
+                    auth_error = Some(msg);
+                    Vec::new()
+                }
+            };
+            if let Some(msg) = auth_error {
+                final_message = format!("{} (⚠️ Push failed: {msg})", final_message);
+                return Ok(final_message);
+            }
+            let env_refs: Vec<(&str, &str)> =
+                envs.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+            let push_out = run_git(&path, &branch_args, &env_refs, GIT_PUSH_TIMEOUT)
                 .await
                 .map_err(|e| format!("Git push error: {}", e))?;
 

@@ -301,9 +301,12 @@ pub async fn llm_commit_message(
     diff_content: &str,
     stats: &DiffStats,
 ) -> (String, bool) {
-    // AUD-022: con proveedor cloud, si el diff contiene secretos verosímiles
-    // no se llama al LLM; el mensaje heurístico es seguro y local.
-    if provider.requires_api_key() && !crate::llm::scan_diff_for_secrets(diff_content).is_empty() {
+    // AUD-022/AUD-039: si el diff va a salir del equipo (API key o endpoint
+    // remoto, incluido Custom), y contiene secretos verosímiles, no se llama
+    // al LLM; el mensaje heurístico es seguro y local.
+    if crate::config::sends_diff_off_device(provider, base_url, api_key)
+        && !crate::llm::scan_diff_for_secrets(diff_content).is_empty()
+    {
         return (generate_fallback_message(stats), false);
     }
 

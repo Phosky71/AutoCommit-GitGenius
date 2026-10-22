@@ -433,10 +433,11 @@ pub async fn ask_llm_if_ready(
     max_tokens: u32,
     diff_content: &str,
 ) -> Result<bool> {
-    // AUD-022: un diff con secretos verosímiles NUNCA sale hacia un proveedor
-    // cloud. Se devuelve un error estable (sin valores) para que el timer no
-    // persista el hash ni commitee, y avise al frontend.
-    if provider.requires_api_key() {
+    // AUD-022/AUD-039: un diff con secretos verosímiles NUNCA sale del equipo,
+    // sea por API key o por un endpoint remoto (incluido Custom). Se devuelve
+    // un error estable (sin valores) para que el timer no persista el hash ni
+    // commitee, y avise al frontend.
+    if crate::config::sends_diff_off_device(provider, base_url, api_key) {
         let findings = scan_diff_for_secrets(diff_content);
         if !findings.is_empty() {
             return Err(secret_guard_message(&findings));

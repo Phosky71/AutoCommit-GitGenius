@@ -506,7 +506,10 @@ pub async fn run_commit_internal(
     }
 
     // 2. Diff (FIX: Manejo del Dry Run para detectar cambios staged + unstaged)
-    let diff_args: Vec<&str> = if dry_run {
+    let mut temp_index: Option<std::path::PathBuf> = None;
+    let diff_args: Vec<&str>;
+    let diff_envs: Vec<(String, String)>;
+    if dry_run {
         // Comprobamos si HEAD existe (si no es el primer commit del repo)
         let has_head = run_git(
             path,
@@ -519,17 +522,56 @@ pub async fn run_commit_internal(
         .unwrap_or(false);
 
         if has_head {
-            vec!["diff", "HEAD"]
+            diff_args = vec!["diff", "HEAD"];
+            diff_envs = Vec::new();
         } else {
-            vec!["diff"]
+            // AUD-017: sin HEAD, `git diff` no muestra los ficheros sin
+            // trackear. Se prepara un índice TEMPORAL (nunca el real) y se
+            // compara contra él para que el dry run vea también los untracked.
+            let temp = std::env::temp_dir().join(format!(
+                "auto-commit-dry-index-{}-{}.tmp",
+                now_unix(),
+                std::process::id()
+            ));
+            let real_index = std::path::Path::new(path).join(".git").join("index");
+            if let Ok(bytes) = std::fs::read(real_index) {
+                let _ = std::fs::write(&temp, bytes);
+            }
+            let temp_text = temp.to_string_lossy().to_string();
+            let envs = [("GIT_INDEX_FILE", temp_text.as_str())];
+            match run_git(path, ["add", "."], &envs, GIT_DEFAULT_TIMEOUT).await {
+                Ok(out) if out.status.success() => {}
+                Ok(out) => {
+                    let _ = std::fs::remove_file(&temp);
+                    return Err(format!(
+                        "Git add (dry run) failed with exit code {}: {}",
+                        out.status,
+                        stderr_resumen(&out, git_token)
+                    ));
+                }
+                Err(e) => {
+                    let _ = std::fs::remove_file(&temp);
+                    return Err(format!("Git add (dry run) error: {e}"));
+                }
+            }
+            temp_index = Some(temp);
+            diff_args = vec!["diff", "--cached"];
+            diff_envs = vec![("GIT_INDEX_FILE".to_string(), temp_text)];
         }
     } else {
-        vec!["diff", "--cached"]
-    };
+        diff_args = vec!["diff", "--cached"];
+        diff_envs = Vec::new();
+    }
 
-    let diff_out = run_git(path, diff_args, &[], GIT_DEFAULT_TIMEOUT)
-        .await
-        .map_err(|e| format!("Git diff error: {e}"))?;
+    let env_refs: Vec<(&str, &str)> = diff_envs
+        .iter()
+        .map(|(k, v)| (k.as_str(), v.as_str()))
+        .collect();
+    let diff_result = run_git(path, diff_args, &env_refs, GIT_DEFAULT_TIMEOUT).await;
+    if let Some(temp) = &temp_index {
+        let _ = std::fs::remove_file(temp);
+    }
+    let diff_out = diff_result.map_err(|e| format!("Git diff error: {e}"))?;
 
     let diff_content = String::from_utf8_lossy(&diff_out.stdout);
 

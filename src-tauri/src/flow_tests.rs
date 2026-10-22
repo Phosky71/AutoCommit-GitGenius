@@ -1865,6 +1865,57 @@ async fn aud035_no_empuja_si_la_rama_actual_no_es_la_configurada() {
     clear_config_path_override();
 }
 
+// ---------- 8d. AUD-017: dry run sin HEAD incluye untracked ----------
+
+#[tokio::test]
+async fn aud017_dry_run_sin_head_incluye_untracked() {
+    let _lock = test_lock().await;
+    let tmp = TempDir::new("aud017");
+    let repo = tmp.path().join("repo");
+    fs::create_dir_all(&repo).unwrap();
+    git_ok(&repo, &["init", "-q"]);
+    fs::write(repo.join("nuevo.txt"), "contenido sin trackear\n").unwrap();
+    let repo_path = repo.to_string_lossy().to_string();
+
+    let resultado = run_commit_internal(
+        &repo_path,
+        &LlmProvider::LmStudio,
+        "",
+        "",
+        "",
+        512,
+        &SmartMode::Never,
+        10,
+        false,
+        "origin",
+        "main",
+        "",
+        0,
+        0,
+        true, // dry_run
+        false,
+        "",
+    )
+    .await
+    .expect("dry run sin HEAD");
+
+    assert!(
+        resultado.message.starts_with("[DRY RUN]"),
+        "el untracked debe generar un diff: {}",
+        resultado.message
+    );
+    assert_eq!(
+        resultado.diff_stats.expect("stats").files_changed,
+        1,
+        "debe contar el fichero untracked"
+    );
+    assert_eq!(
+        git_ok(&repo, &["ls-files"]).trim(),
+        "",
+        "el índice real no debe modificarse"
+    );
+}
+
 /// Fija el token de git (valor de prueba no real) en la configuración.
 fn tok_fake_token(fx: &Fixture, token: &str) {
     let state = fx.state();

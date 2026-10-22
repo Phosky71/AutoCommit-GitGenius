@@ -2248,6 +2248,15 @@ async fn la_exportacion_csv_cita_todo_y_neutraliza_formulas() {
         csv
     );
 
+    // AUD-031: mismo orden que la UI (timestamp descendente), aunque el
+    // historial persistido se haya insertado en orden ascendente.
+    let pos_reciente = csv.find("1700000001,").expect("fila más reciente");
+    let pos_antigua = csv.find("1700000000,").expect("fila antigua");
+    assert!(
+        pos_reciente < pos_antigua,
+        "el CSV debe ir de más reciente a más antiguo: {csv:?}"
+    );
+
     // (a) Path con coma intacto (antes se cambiaba por ';') y fórmula neutralizada
     assert!(
         csv.contains("1700000000,\"C:/mi,repo\",\"'=cmd|'/c calc'!A0\",false,2,10,3,104\n"),

@@ -715,6 +715,12 @@ pub async fn get_diff_preview(path: String, state: State<'_, AppState>) -> Resul
     })
 }
 
+/// AUD-031: UI y CSV deben compartir exactamente el mismo orden (más reciente
+/// primero), sin depender del orden de inserción del historial persistido.
+fn ordenar_historial_desc(historial: &mut [CommitHistoryEntry]) {
+    historial.sort_by_key(|a| std::cmp::Reverse(a.timestamp));
+}
+
 #[tauri::command]
 pub async fn get_commit_history(state: State<'_, AppState>) -> Result<Vec<CommitHistoryEntry>> {
     let mut h = state
@@ -723,16 +729,18 @@ pub async fn get_commit_history(state: State<'_, AppState>) -> Result<Vec<Commit
         .map_err(|e| e.to_string())?
         .commit_history
         .clone();
-    h.sort_by_key(|a| std::cmp::Reverse(a.timestamp));
+    ordenar_historial_desc(&mut h);
     Ok(h)
 }
 
 #[tauri::command]
 pub async fn export_history_csv(state: State<'_, AppState>) -> Result<String> {
     let c = state.config.lock().map_err(|e| e.to_string())?;
+    let mut historial = c.commit_history.clone();
+    ordenar_historial_desc(&mut historial);
     let mut csv = "timestamp,repo,message,used_llm,files_changed,insertions,deletions,est_tokens\n"
         .to_string();
-    for e in &c.commit_history {
+    for e in &historial {
         // FIX AUD-019: todas las celdas de texto con citado completo
         // (comillas dobladas, saltos de línea preservados) y neutralización
         // de prefijos de fórmula; los campos numéricos/bool van sin citar.

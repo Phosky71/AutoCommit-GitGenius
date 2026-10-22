@@ -100,11 +100,7 @@ fn base_url_host(base_url: &str) -> Option<&str> {
 
     let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
     let authority = &rest[..authority_end];
-    if authority.is_empty()
-        || authority
-            .chars()
-            .any(|c| c.is_whitespace() || c == '\\')
-    {
+    if authority.is_empty() || authority.chars().any(|c| c.is_whitespace() || c == '\\') {
         return None;
     }
 
@@ -532,18 +528,33 @@ mod tests {
     fn sends_diff_off_device_usa_endpoint_y_clave() {
         let casos = [
             (LlmProvider::OpenAi, "http://127.0.0.1:9/v1", "", true),
-            (LlmProvider::Custom, "http://127.0.0.1:8000/v1", "st-fake", true),
-            (LlmProvider::Custom, "http://localhost:8000/v1", "", false),
-            (LlmProvider::Custom, "http://localhost:8000/v1", "   ", false),
             (
                 LlmProvider::Custom,
-                "https://api.example.test/v1",
+                "http://127.0.0.1:8000/v1",
+                "st-fake",
+                true,
+            ),
+            (LlmProvider::Custom, "http://localhost:8000/v1", "", false),
+            (
+                LlmProvider::Custom,
+                "http://localhost:8000/v1",
+                "   ",
+                false,
+            ),
+            (LlmProvider::Custom, "https://api.example.test/v1", "", true),
+            (LlmProvider::Ollama, "http://localhost:11434/v1", "", false),
+            (
+                LlmProvider::Ollama,
+                "http://192.168.1.50:11434/v1",
                 "",
                 true,
             ),
-            (LlmProvider::Ollama, "http://localhost:11434/v1", "", false),
-            (LlmProvider::Ollama, "http://192.168.1.50:11434/v1", "", true),
-            (LlmProvider::Custom, "http://localhost.evil.com/v1", "", true),
+            (
+                LlmProvider::Custom,
+                "http://localhost.evil.com/v1",
+                "",
+                true,
+            ),
             (
                 LlmProvider::Custom,
                 "http://127.0.0.1.evil.com/v1",
@@ -559,7 +570,12 @@ mod tests {
             (LlmProvider::Custom, "http://127.0.0.2:9999/v1", "", false),
             (LlmProvider::Custom, "http://128.0.0.1/v1", "", true),
             (LlmProvider::Custom, "http://[::1]:11434/v1", "", false),
-            (LlmProvider::Custom, "https://[0:0:0:0:0:0:0:1]/v1", "", false),
+            (
+                LlmProvider::Custom,
+                "https://[0:0:0:0:0:0:0:1]/v1",
+                "",
+                false,
+            ),
             (LlmProvider::Custom, "http://[::1].evil.com/v1", "", true),
             (LlmProvider::Custom, "http://[::1]evil/v1", "", true),
             (LlmProvider::Custom, "http://localhost:abc/v1", "", true),

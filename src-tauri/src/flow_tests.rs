@@ -1633,8 +1633,9 @@ async fn push_con_credenciales_previas_no_filtran_el_token_en_los_mensajes() {
 
     // (a) Remoto https con credenciales PREVIAS (usuario@) apuntando a un
     // puerto cerrado: el push falla, pero ninguna parte del resultado ni del
-    // historial debe contener el token ni la URL (el token viaja por
-    // GIT_CONFIG_* y el push usa el nombre del remoto, nunca la URL en argv).
+    // historial debe contener el token ni una URL CON credenciales (el token
+    // viaja por GIT_CONFIG_* y el push usa el nombre del remoto, nunca la URL
+    // en argv). La causa de git puede citar la URL ya saneada.
     // BUG AUD-006: con credenciales previas, confirm_commit producía
     // "https://token@usuario@host/..." malformada.
     let remoto_mal = "https://usuario@127.0.0.1:9/no/acceso.git";
@@ -1671,8 +1672,8 @@ async fn push_con_credenciales_previas_no_filtran_el_token_en_los_mensajes() {
             texto
         );
         assert!(
-            !texto.contains("127.0.0.1:9"),
-            "ningún mensaje debe contener la URL con token: {}",
+            !texto.contains("usuario@") && !texto.contains("usuario:"),
+            "ningún mensaje debe contener la URL con credenciales: {}",
             texto
         );
     }

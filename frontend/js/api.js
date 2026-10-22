@@ -45,7 +45,6 @@ export const saveConfig = (config) => invoke('save_config', { config });
 export const saveSettings = (args) => invoke('save_settings', args);
 export const getConfig = () => invoke('get_config');
 export const getProviderDefaults = (provider) => invoke('get_provider_defaults', { provider });
-export const getMaskedApiKey = () => invoke('get_masked_api_key');
 export const testConnection = (args) => invoke('test_connection', args);
 
 export const getRepos = () => invoke('get_repos');

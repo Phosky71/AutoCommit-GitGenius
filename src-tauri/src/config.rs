@@ -144,6 +144,9 @@ pub struct CommitHistoryEntry {
 
 #[derive(Serialize, Deserialize, Clone)]
 pub struct AppConfig {
+    // LEGACY (AUD-026): el flujo single-repo original fue sustituido por
+    // `repos[]`. Estos campos se conservan serializados para no romper
+    // config.json antiguos; la lógica nueva no debe usarlos.
     pub repo_path: String,
     pub auto_commit_enabled: bool,
     pub interval_minutes: u64,
@@ -375,16 +378,6 @@ pub fn get_config_path() -> Result<PathBuf> {
     fs::create_dir_all(&path).map_err(|e| format!("Create dir error: {}", e))?;
     path.push("config.json");
     Ok(path)
-}
-
-pub fn mask_api_key(key: &str) -> String {
-    let chars_count = key.chars().count();
-    if chars_count <= 4 {
-        return "****".to_string();
-    }
-
-    let last_four: String = key.chars().skip(chars_count - 4).collect();
-    format!("sk-...{}", last_four)
 }
 
 pub fn persist_config(config: &AppConfig) -> Result<()> {

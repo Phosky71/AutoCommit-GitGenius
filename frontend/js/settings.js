@@ -78,10 +78,6 @@ async function loadSettings() {
         const hitlEl = document.getElementById('cfg-human-in-the-loop');
         if (hitlEl) hitlEl.checked = humanInTheLoop;
 
-        // const maskedKey = await api.getMaskedApiKey();
-        // if (maskedKey && maskedKey !== 'sk-...') {
-        //     document.getElementById('cfg-api-key').placeholder = maskedKey;
-        // }
         document.getElementById('cfg-api-key').value = cfg.llm_api_key || '';
 
         setSmartMode(cfg.smart_mode || 'smart');

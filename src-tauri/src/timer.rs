@@ -374,9 +374,3 @@ pub async fn timer_tick<R: tauri::Runtime>(
     }
     results
 }
-
-#[tauri::command]
-pub async fn stop_auto_commit(state: tauri::State<'_, AppState>) -> Result<()> {
-    *state.timer_running.lock().map_err(|e| e.to_string())? = false;
-    Ok(())
-}

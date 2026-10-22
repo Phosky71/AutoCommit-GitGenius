@@ -1,7 +1,7 @@
 use tauri::State;
 
 use crate::config::{
-    get_config_path, mask_api_key, now_unix, AppConfig, AppState, CommitHistoryEntry, CommitResult,
+    get_config_path, now_unix, AppConfig, AppState, CommitHistoryEntry, CommitResult,
     DiffStatsPublic, LlmProvider, RepoEntry, Result, SmartMode, MAX_MAX_TOKENS, MIN_MAX_TOKENS,
 };
 use crate::git::{
@@ -613,13 +613,6 @@ pub async fn get_provider_defaults(provider: LlmProvider) -> Result<(String, Str
     Ok((
         provider.default_base_url().to_string(),
         provider.default_model().to_string(),
-    ))
-}
-
-#[tauri::command]
-pub async fn get_masked_api_key(state: State<'_, AppState>) -> Result<String> {
-    Ok(mask_api_key(
-        &state.config.lock().map_err(|e| e.to_string())?.llm_api_key,
     ))
 }
 

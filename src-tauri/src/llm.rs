@@ -50,6 +50,8 @@ pub struct SecretFinding {
 /// Escanea un diff en busca de secretos verosímiles y de rutas sensibles.
 /// No registra ni devuelve el valor encontrado: solo el tipo y el fichero.
 /// Se usa antes de enviar diffs fuera del equipo (API key o host remoto).
+/// Limitación deliberada: no detecta cadenas hexadecimales de 40 caracteres ni
+/// base64 sin cabecera, porque chocan con hashes SHA-1/SHA-256 de Git.
 pub fn scan_diff_for_secrets(diff: &str) -> Vec<SecretFinding> {
     let mut findings = Vec::new();
     let mut current_file = "(unknown)".to_string();
@@ -144,6 +146,9 @@ fn secret_pattern_in_line(line: &str) -> Option<&'static str> {
     if prefixed_token(&lower, "github_pat_", 16) {
         return Some("GitHub fine-grained token (github_pat_)");
     }
+    if prefixed_token(&lower, "sk-proj-", 16) {
+        return Some("OpenAI project key (sk-proj-)");
+    }
     if prefixed_token(&lower, "sk-", 16) {
         return Some("API secret key (sk-)");
     }
@@ -152,6 +157,36 @@ fn secret_pattern_in_line(line: &str) -> Option<&'static str> {
     }
     if prefixed_token(&lower, "xox", 8) {
         return Some("Slack token (xox)");
+    }
+    if prefixed_token(&lower, "sk_live_", 16) || prefixed_token(&lower, "rk_live_", 16) {
+        return Some("Stripe secret key (sk_live_/rk_live_)");
+    }
+    if prefixed_token(&lower, "sk-proj-", 16) {
+        return Some("OpenAI project key (sk-proj-)");
+    }
+    if prefixed_token(&lower, "glpat-", 16) {
+        return Some("GitLab token (glpat-)");
+    }
+    if prefixed_token(&lower, "npm_", 20) {
+        return Some("npm token (npm_)");
+    }
+    if prefixed_token(&lower, "aiza", 35) {
+        return Some("Google API key (AIza)");
+    }
+    if sendgrid_key(&lower) {
+        return Some("SendGrid API key (SG.)");
+    }
+    if slack_webhook(&lower) {
+        return Some("Slack webhook URL");
+    }
+    if url_with_embedded_credentials(line) {
+        return Some("URL with embedded credentials");
+    }
+    if authorization_header_secret(line) {
+        return Some("Authorization header with credentials");
+    }
+    if jwt_token(line) {
+        return Some("JWT token");
     }
     if sensitive_assignment(&lower) {
         return Some("long secret assignment");
@@ -231,6 +266,7 @@ fn is_identifier_byte(b: u8) -> bool {
 }
 
 fn is_value_byte(b: u8) -> bool {
+    // El punto se admite para JWT y otros valores con separadores internos.
     b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'=' | b'_' | b'.' | b'-')
 }
 
@@ -321,6 +357,11 @@ fn value_looks_like_secret(value: &str) -> bool {
     if value.len() < 12 || value.contains('(') || value.contains(')') {
         return false;
     }
+    // Evita falsos positivos con hashes hexadecimales (SHA-1/256) que a
+    // menudo aparecen en diffs de Git y no son secretos en sí mismos.
+    if value.len() >= 32 && value.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return false;
+    }
     if matches!(
         value.as_bytes().first().copied(),
         Some(b'$' | b'{' | b'<' | b'%')
@@ -388,6 +429,205 @@ fn shannon_entropy(value: &str) -> f64 {
             -p * p.log2()
         })
         .sum()
+}
+
+fn authorization_header_secret(line: &str) -> bool {
+    let lower = line.to_ascii_lowercase();
+    let mut from = 0;
+    while let Some(pos) = lower[from..].find("authorization") {
+        let at = from + pos;
+        let mut j = at + "authorization".len();
+        while j < line.len() && line.as_bytes()[j].is_ascii_whitespace() {
+            j += 1;
+        }
+        if j < line.len() && line.as_bytes()[j] == b':' {
+            j += 1;
+            while j < line.len() && line.as_bytes()[j].is_ascii_whitespace() {
+                j += 1;
+            }
+        }
+        let scheme_start = j;
+        while j < line.len() && line.as_bytes()[j].is_ascii_alphabetic() {
+            j += 1;
+        }
+        let scheme = &lower[scheme_start..j];
+        if scheme == "bearer" || scheme == "basic" {
+            while j < line.len() && line.as_bytes()[j].is_ascii_whitespace() {
+                j += 1;
+            }
+            let value_start = j;
+            while j < line.len() && is_value_byte(line.as_bytes()[j]) {
+                j += 1;
+            }
+            let value = &line[value_start..j];
+            if value.len() >= 12 && value_looks_like_secret(value) {
+                return true;
+            }
+        }
+        from = at + "authorization".len();
+    }
+    false
+}
+
+fn jwt_token(line: &str) -> bool {
+    let lower = line.to_ascii_lowercase();
+    let bytes = lower.as_bytes();
+    let mut i = 0;
+    while i + 3 < bytes.len() {
+        if bytes[i] == b'e' && bytes[i + 1] == b'y' && bytes[i + 2] == b'j' {
+            let mut j = i + 3;
+            while j < bytes.len() && is_jwt_byte(bytes[j]) {
+                j += 1;
+            }
+            if j > i + 3 && j < bytes.len() && bytes[j] == b'.' {
+                let mut k = j + 1;
+                if k + 3 < bytes.len()
+                    && bytes[k] == b'e'
+                    && bytes[k + 1] == b'y'
+                    && bytes[k + 2] == b'j'
+                {
+                    k += 3;
+                    while k < bytes.len() && is_jwt_byte(bytes[k]) {
+                        k += 1;
+                    }
+                    if k > j + 4 && k < bytes.len() && bytes[k] == b'.' {
+                        let mut l = k + 1;
+                        while l < bytes.len() && is_jwt_byte(bytes[l]) {
+                            l += 1;
+                        }
+                        if l > k + 1 {
+                            return true;
+                        }
+                    }
+                }
+            }
+            i = j.max(i + 1);
+        } else {
+            i += 1;
+        }
+    }
+    false
+}
+
+fn is_jwt_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-')
+}
+
+fn slack_webhook(line: &str) -> bool {
+    let lower = line.to_ascii_lowercase();
+    let marker = "hooks.slack.com/services/";
+    let mut from = 0;
+    while let Some(pos) = lower[from..].find(marker) {
+        let at = from + pos;
+        let path_start = at + marker.len();
+        let end = line[path_start..]
+            .find(|c: char| c.is_whitespace() || c == '?' || c == '#')
+            .map(|p| path_start + p)
+            .unwrap_or(line.len());
+        let path = &line[path_start..end];
+        if path.split('/').filter(|s| !s.is_empty()).count() >= 3 {
+            return true;
+        }
+        from = at + marker.len();
+    }
+    false
+}
+
+fn sendgrid_key(line: &str) -> bool {
+    let lower = line.to_ascii_lowercase();
+    let marker = "sg.";
+    let mut from = 0;
+    while let Some(pos) = lower[from..].find(marker) {
+        let at = from + pos;
+        let tail = &line[at + marker.len()..];
+        let tail_bytes = tail.as_bytes();
+        let mut j = 0;
+        while j < tail_bytes.len() && is_token_byte(tail_bytes[j]) {
+            j += 1;
+        }
+        if j >= 16 && j < tail_bytes.len() && tail_bytes[j] == b'.' {
+            let mut k = j + 1;
+            while k < tail_bytes.len() && is_token_byte(tail_bytes[k]) {
+                k += 1;
+            }
+            if k - j > 16 {
+                return true;
+            }
+        }
+        from = at + marker.len();
+    }
+    false
+}
+
+fn url_with_embedded_credentials(line: &str) -> bool {
+    let lower = line.to_ascii_lowercase();
+    let mut from = 0;
+    while let Some(scheme_pos) = lower[from..].find("://") {
+        let scheme_start = from + scheme_pos;
+        // El esquema debe ser http(s) o similar y terminar justo antes de ://
+        let mut scheme_ok = scheme_start > 0;
+        let mut i = scheme_start;
+        while i > from
+            && (lower.as_bytes()[i - 1].is_ascii_alphanumeric()
+                || matches!(lower.as_bytes()[i - 1], b'-' | b'.'))
+        {
+            i -= 1;
+        }
+        if i == scheme_start {
+            scheme_ok = false;
+        }
+        let scheme = &lower[i..scheme_start];
+        if scheme_ok
+            && !scheme.is_empty()
+            && (scheme == "http"
+                || scheme == "https"
+                || scheme == "postgres"
+                || scheme == "postgresql"
+                || scheme == "mysql"
+                || scheme == "mongodb"
+                || scheme == "redis")
+        {
+            let authority_start = scheme_start + 3;
+            let authority_end = line[authority_start..]
+                .find(['/', '?', '#'])
+                .map(|p| authority_start + p)
+                .unwrap_or(line.len());
+            let authority = &line[authority_start..authority_end];
+            if let Some((userinfo, _host)) = authority.rsplit_once('@') {
+                eprintln!("DBG userinfo={userinfo}");
+                if let Some((_user, password)) = userinfo.split_once(':') {
+                    if !password.is_empty() && !credential_marker(password) {
+                        return true;
+                    }
+                }
+            }
+        } else {
+            from = scheme_start + 3;
+        }
+        if from < line.len() && from <= scheme_start {
+            from = scheme_start + 3;
+        }
+    }
+    false
+}
+
+fn credential_marker(value: &str) -> bool {
+    let lower = value.to_ascii_lowercase();
+    if lower.is_empty() {
+        return true;
+    }
+    if lower.starts_with("${")
+        || lower.starts_with("{{")
+        || lower.starts_with('<')
+        || lower.starts_with('%')
+    {
+        return true;
+    }
+    [
+        "password", "pass", "changeme", "example", "xxxx", "****", "your_",
+    ]
+    .iter()
+    .any(|marker| lower.contains(marker))
 }
 
 // ---------- REQUEST / RESPONSE STRUCTS ----------
@@ -983,6 +1223,87 @@ mod tests {
             assert!(error.starts_with(SECRET_GUARD_PREFIX), "{error}");
             assert!(!error.contains("Zx9Qw8Er7Ty6Ui5Op4"), "{error}");
         }
+    }
+
+    #[test]
+    fn aud022_detecta_formatos_conocidos() {
+        let secreto = "Zx9Qw8Er7Ty6Ui5Op4AaBbCc";
+        let casos = [
+            (
+                format!("Authorization: Bearer {secreto}"),
+                "Authorization header with credentials",
+            ),
+            (
+                format!("Authorization: Basic {secreto}"),
+                "Authorization header with credentials",
+            ),
+            (
+                "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XLanNl37KqlZhNlQ".to_string(),
+                "JWT token",
+            ),
+            (format!("sk_live_{secreto}"), "Stripe secret key (sk_live_/rk_live_)"),
+            (format!("rk_live_{secreto}"), "Stripe secret key (sk_live_/rk_live_)"),
+            (format!("sk-proj-{secreto}"), "OpenAI project key (sk-proj-)"),
+            (format!("glpat-{secreto}"), "GitLab token (glpat-)"),
+            (format!("npm_{}", "A".repeat(24)), "npm token (npm_)"),
+            (format!("AIza{}", "A".repeat(35)), "Google API key (AIza)"),
+            (format!("SG.{}.{}", "A".repeat(16), "B".repeat(16)), "SendGrid API key (SG.)"),
+            (
+                "https://hooks.slack.com/services/T00000000/B00000000/ZZZZZZZZZZZZ".to_string(),
+                "Slack webhook URL",
+            ),
+            ("https://user:hunter2hunter2@example.com/repo".to_string(), "URL with embedded credentials"),
+        ];
+        for (linea, patron) in casos {
+            let diff = format!("diff --git a/f b/f\n+++ b/f\n@@ -1 +1 @@\n+{linea}\n");
+            assert!(
+                scan_diff_for_secrets(&diff)
+                    .iter()
+                    .any(|f| f.pattern == patron),
+                "no se detectó {patron} en {linea:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn aud022_no_bloquea_formatos_limpios_nuevos() {
+        let casos = [
+            "+token = 1234567890abcdef1234567890abcdef12345678\n",
+            "+token = foo.bar()\n",
+            "+token = config.value\n",
+            "+DATABASE_URL=postgres://usuario:${DB_PASS}@host/db\n",
+            "+https://usuario@host/path\n",
+            "+Authorization: Bearer ${TOKEN}\n",
+        ];
+        for diff in casos {
+            let full = format!("diff --git a/f b/f\n+++ b/f\n@@ -1 +1 @@\n{diff}");
+            assert!(
+                scan_diff_for_secrets(&full).is_empty(),
+                "falso positivo: {diff:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn aud022_escaneo_con_nuevos_formatos_es_lineal() {
+        use std::time::{Duration, Instant};
+
+        let mut linea = String::from("+Authorization: Bearer ");
+        linea.push_str(&"a".repeat(5 * 1024 * 1024));
+        linea.push('\n');
+        let inicio = Instant::now();
+        assert!(scan_diff_for_secrets(&linea).is_empty());
+        assert!(inicio.elapsed() < Duration::from_secs(5));
+
+        let mut diff_grande = String::with_capacity(20 * 1024 * 1024 + 40);
+        for _ in 0..20 {
+            diff_grande.push_str("+https://example.com/path\n");
+            diff_grande.push_str(&"b".repeat(1024 * 1024 - 28));
+            diff_grande.push('\n');
+        }
+        let inicio = Instant::now();
+        assert!(scan_diff_for_secrets(&diff_grande).is_empty());
+        assert!(inicio.elapsed() < Duration::from_secs(5));
     }
 
     // ---------- AUD-021: max_tokens y 429 ----------

@@ -251,6 +251,13 @@ pub async fn timer_tick<R: tauri::Runtime>(
                     Err(e) => {
                         // FIX AUD-004 (3/3): si el LLM falla NO se persiste
                         // el hash; el próximo tick reintentará la evaluación.
+                        // AUD-022: además, un bloqueo por secretos se avisa en
+                        // la UI (el hash tampoco se persiste y no se commitea).
+                        if e.starts_with(crate::llm::SECRET_GUARD_PREFIX) {
+                            if let Some(window) = app_handle.get_webview_window("main") {
+                                let _ = window.emit("ai-secret-guard", e.clone());
+                            }
+                        }
                         break 'ai_eval Err(e);
                     }
                 }

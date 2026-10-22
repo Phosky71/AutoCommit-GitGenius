@@ -4,6 +4,18 @@ import * as dom from './dom.js';
 let smartMode = 'smart';
 export let humanInTheLoop = true;
 
+// AUD-022: mismos valores que las variantes cloud de LlmProvider.
+const CLOUD_PROVIDERS = new Set([
+    'open_ai', 'groq', 'gemini', 'anthropic', 'mistral', 'together', 'open_router',
+]);
+
+function updateCloudWarning() {
+    const warning = document.getElementById('cloud-privacy-warning');
+    if (!warning) return;
+    const provider = document.getElementById('cfg-provider').value;
+    warning.style.display = CLOUD_PROVIDERS.has(provider) ? '' : 'none';
+}
+
 export async function initSettings() {
     document.getElementById('btn-save-settings').addEventListener('click', saveSettings);
     document.getElementById('cfg-provider').addEventListener('change', onProviderChange);
@@ -53,6 +65,7 @@ async function loadSettings() {
 
         // FIX AUD-014: fallback con el identificador serializado del enum
         document.getElementById('cfg-provider').value = cfg.provider || 'lm_studio';
+        updateCloudWarning();
         document.getElementById('cfg-base-url').value = cfg.llm_base_url || '';
         document.getElementById('cfg-model').value = cfg.llm_model_name || '';
         document.getElementById('cfg-threshold').value = cfg.smart_threshold_lines || 10;
@@ -112,6 +125,7 @@ async function saveSettings() {
 
 async function onProviderChange() {
     const provider = document.getElementById('cfg-provider').value;
+    updateCloudWarning();
     try {
         const [baseUrl, model] = await api.getProviderDefaults(provider);
         document.getElementById('cfg-base-url').value = baseUrl;

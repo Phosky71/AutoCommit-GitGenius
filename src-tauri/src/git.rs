@@ -204,6 +204,31 @@ mod tests {
             assert!(!super::is_valid_ref_name(invalido), "{:?}", invalido);
         }
     }
+
+    // AUD-022: el generador de mensajes no llama a la red si hay secretos.
+    #[tokio::test]
+    async fn aud022_llm_commit_message_usa_fallback_sin_red() {
+        let stats = super::DiffStats {
+            files_changed: 1,
+            insertions: 1,
+            deletions: 0,
+            is_significant: true,
+            is_too_large: false,
+            estimated_tokens: 10,
+        };
+        let (mensaje, used_llm) = super::llm_commit_message(
+            &crate::config::LlmProvider::OpenAi,
+            "http://127.0.0.1:9/v1",
+            "test-model",
+            "st-fake-api-key",
+            "+api_key = abcdefghijklmnop\n",
+            &stats,
+        )
+        .await;
+        assert!(!used_llm);
+        assert!(!mensaje.contains("abcdefghijklmnop"), "{mensaje}");
+        assert!(mensaje.starts_with("feat: add new code"), "{mensaje}");
+    }
 }
 
 // ---------- DIFF STATS (privado al módulo) ----------
@@ -274,6 +299,12 @@ pub async fn llm_commit_message(
     diff_content: &str,
     stats: &DiffStats,
 ) -> (String, bool) {
+    // AUD-022: con proveedor cloud, si el diff contiene secretos verosímiles
+    // no se llama al LLM; el mensaje heurístico es seguro y local.
+    if provider.requires_api_key() && !crate::llm::scan_diff_for_secrets(diff_content).is_empty() {
+        return (generate_fallback_message(stats), false);
+    }
+
     let max_diff = if provider.requires_api_key() {
         16_000
     } else {

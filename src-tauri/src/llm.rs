@@ -34,6 +34,194 @@ feat(settings): add git PAT input to enable silent background push
 - js/settings.js: add UI input to securely save and load the token
 "#;
 
+// ---------- AUD-022: GUARDA DE SECRETOS ANTES DE UN LLM CLOUD ----------
+
+/// Prefijo estable del error/evento de la guarda. El timer lo usa para avisar
+/// al frontend sin confundirlo con un fallo de red.
+pub const SECRET_GUARD_PREFIX: &str = "Secret guard:";
+
+/// Hallazgo saneado: solo el tipo de patrón y el fichero. Nunca el valor.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SecretFinding {
+    pub pattern: String,
+    pub file: String,
+}
+
+/// Escanea un diff en busca de secretos verosímiles y de rutas sensibles.
+/// No registra ni devuelve el valor encontrado: solo el tipo y el fichero.
+/// Se usa únicamente antes de enviar diffs a proveedores que requieren API key.
+pub fn scan_diff_for_secrets(diff: &str) -> Vec<SecretFinding> {
+    let mut findings = Vec::new();
+    let mut current_file = "(unknown)".to_string();
+
+    for line in diff.lines() {
+        if let Some(file) = file_from_diff_git_line(line) {
+            current_file = file.to_string();
+            if let Some(pattern) = sensitive_file_pattern(&current_file) {
+                push_finding(&mut findings, pattern, &current_file);
+            }
+        }
+        if let Some(file) = file_from_path_header(line) {
+            current_file = file.to_string();
+            if let Some(pattern) = sensitive_file_pattern(&current_file) {
+                push_finding(&mut findings, pattern, &current_file);
+            }
+        }
+
+        if let Some(pattern) = secret_pattern_in_line(line) {
+            push_finding(&mut findings, pattern, &current_file);
+        }
+    }
+
+    findings
+}
+
+/// Mensaje seguro para UI/log: únicamente tipos y ficheros.
+pub fn secret_guard_message(findings: &[SecretFinding]) -> String {
+    let detalle = findings
+        .iter()
+        .map(|f| format!("{} in {}", f.pattern, f.file))
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!(
+        "{} diff not sent to cloud LLM ({}). Review or remove the secret before enabling AI.",
+        SECRET_GUARD_PREFIX, detalle
+    )
+}
+
+fn push_finding(findings: &mut Vec<SecretFinding>, pattern: &str, file: &str) {
+    if !findings
+        .iter()
+        .any(|f| f.pattern == pattern && f.file == file)
+    {
+        findings.push(SecretFinding {
+            pattern: pattern.to_string(),
+            file: file.to_string(),
+        });
+    }
+}
+
+fn file_from_diff_git_line(line: &str) -> Option<&str> {
+    let rest = line.strip_prefix("diff --git ")?;
+    let pos = rest.find(" b/")?;
+    Some(&rest[pos + 3..])
+}
+
+fn file_from_path_header(line: &str) -> Option<&str> {
+    line.strip_prefix("+++ b/")
+        .or_else(|| line.strip_prefix("--- a/"))
+}
+
+fn sensitive_file_pattern(file: &str) -> Option<&'static str> {
+    let name = file.rsplit('/').next().unwrap_or(file).to_ascii_lowercase();
+    if name == ".env" || name.starts_with(".env.") {
+        Some("sensitive .env file")
+    } else if name.ends_with(".pem") || name.ends_with(".key") {
+        Some("sensitive key file")
+    } else if name.starts_with("id_rsa") {
+        Some("sensitive id_rsa file")
+    } else if name == ".npmrc" {
+        Some("sensitive .npmrc file")
+    } else {
+        None
+    }
+}
+
+fn secret_pattern_in_line(line: &str) -> Option<&'static str> {
+    if line.contains("-----BEGIN") && line.contains("PRIVATE KEY-----") {
+        return Some("private key PEM block");
+    }
+    if prefixed_token(line, "ghp_", 16) {
+        return Some("GitHub token (ghp_)");
+    }
+    if prefixed_token(line, "github_pat_", 16) {
+        return Some("GitHub fine-grained token (github_pat_)");
+    }
+    if prefixed_token(line, "sk-", 16) {
+        return Some("API secret key (sk-)");
+    }
+    if prefixed_token(line, "akia", 12) {
+        return Some("AWS access key (AKIA)");
+    }
+    if prefixed_token(line, "xox", 8) {
+        return Some("Slack token (xox)");
+    }
+    if sensitive_assignment(line) {
+        return Some("long secret assignment");
+    }
+    None
+}
+
+fn prefixed_token(line: &str, prefix: &str, min_tail: usize) -> bool {
+    let lower = line.to_ascii_lowercase();
+    let needle = prefix.to_ascii_lowercase();
+    let mut start = 0;
+    while let Some(pos) = lower[start..].find(&needle) {
+        let at = start + pos;
+        let tail = &line[at + needle.len()..];
+        let count = tail
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
+            .count();
+        if count >= min_tail {
+            return true;
+        }
+        start = at + needle.len();
+    }
+    false
+}
+
+fn sensitive_assignment(line: &str) -> bool {
+    let lower = line.to_ascii_lowercase();
+    let keys = [
+        "api_key", "api-key", "apikey", "secret", "token", "password",
+    ];
+    for key in keys {
+        let mut start = 0;
+        while let Some(pos) = lower[start..].find(key) {
+            let at = start + pos;
+            let boundary_ok = at == 0
+                || !matches!(
+                    lower.as_bytes()[at - 1],
+                    b'a'..=b'z' | b'0'..=b'9' | b'_' | b'-'
+                );
+            if !boundary_ok {
+                start = at + key.len();
+                continue;
+            }
+            let mut j = at + key.len();
+            while j < line.len() && line.as_bytes()[j].is_ascii_whitespace() {
+                j += 1;
+            }
+            if j < line.len() && line.as_bytes()[j] == b'=' {
+                j += 1;
+                while j < line.len() && line.as_bytes()[j].is_ascii_whitespace() {
+                    j += 1;
+                }
+                if j < line.len() && matches!(line.as_bytes()[j], b'"' | b'\'') {
+                    j += 1;
+                }
+                let mut count = 0;
+                while j < line.len() {
+                    let b = line.as_bytes()[j];
+                    if b.is_ascii_whitespace()
+                        || matches!(b, b'"' | b'\'' | b',' | b';' | b'#' | b'}')
+                    {
+                        break;
+                    }
+                    count += 1;
+                    j += 1;
+                }
+                if count >= 16 {
+                    return true;
+                }
+            }
+            start = at + key.len();
+        }
+    }
+    false
+}
+
 // ---------- REQUEST / RESPONSE STRUCTS ----------
 
 #[derive(Serialize)]
@@ -205,6 +393,16 @@ pub async fn ask_llm_if_ready(
     api_key: &str,
     diff_content: &str,
 ) -> Result<bool> {
+    // AUD-022: un diff con secretos verosímiles NUNCA sale hacia un proveedor
+    // cloud. Se devuelve un error estable (sin valores) para que el timer no
+    // persista el hash ni commitee, y avise al frontend.
+    if provider.requires_api_key() {
+        let findings = scan_diff_for_secrets(diff_content);
+        if !findings.is_empty() {
+            return Err(secret_guard_message(&findings));
+        }
+    }
+
     let ai_system_prompt = "You are an extremely strict AI Git Assistant. Your ONLY job is to decide if a diff is ready to be committed. \
     Consider it NOT ready if: it has obvious unfinished lines, syntax errors, or is too trivial (e.g., just a console.log). \
     If it is a logical, coherent unit of work, answer strictly with 'YES'. Otherwise, answer strictly with 'NO'. Never explain your reasoning.";
@@ -304,7 +502,10 @@ pub fn parse_yes_no(response: &str) -> Option<bool> {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_yes_no, truncate_error_body};
+    use super::{
+        ask_llm_if_ready, parse_yes_no, scan_diff_for_secrets, secret_guard_message,
+        truncate_error_body, LlmProvider, SECRET_GUARD_PREFIX,
+    };
 
     #[test]
     fn parse_yes_no_acepta_decisiones_inequivocas() {
@@ -364,5 +565,95 @@ mod tests {
     #[test]
     fn body_corto_sin_clave_queda_intacto() {
         assert_eq!(truncate_error_body("rate limited", ""), "rate limited");
+    }
+
+    // ---------- AUD-022: guarda de secretos ----------
+
+    #[test]
+    fn aud022_detecta_cada_patron_sintetico() {
+        let casos = [
+            ("-----BEGIN RSA PRIVATE KEY-----", "private key PEM block"),
+            ("ghp_abcdefghijklmnopqrst", "GitHub token (ghp_)"),
+            (
+                "github_pat_abcdefghijklmnopqrst",
+                "GitHub fine-grained token (github_pat_)",
+            ),
+            ("sk-abcdefghijklmnopqrst", "API secret key (sk-)"),
+            ("AKIAABCDEFGHIJKLMNOP", "AWS access key (AKIA)"),
+            ("xoxb-1234567890", "Slack token (xox)"),
+            ("api_key = abcdefghijklmnop", "long secret assignment"),
+        ];
+        for (linea, patron) in casos {
+            let diff = format!(
+                "diff --git a/src/app.js b/src/app.js\n+++ b/src/app.js\n@@ -1 +1 @@\n+{}\n",
+                linea
+            );
+            let hallazgos = scan_diff_for_secrets(&diff);
+            assert!(
+                hallazgos.iter().any(|f| f.pattern == patron),
+                "no se detectó {patron} en {linea:?}: {hallazgos:?}"
+            );
+            assert!(
+                hallazgos.iter().all(|f| f.file == "src/app.js"),
+                "el fichero debe ser src/app.js: {hallazgos:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn aud022_detecta_rutas_sensibles_aunque_el_contenido_sea_inocuo() {
+        for (ruta, patron) in [
+            (".env", "sensitive .env file"),
+            ("config/prod.pem", "sensitive key file"),
+            ("certs/server.key", "sensitive key file"),
+            ("id_rsa", "sensitive id_rsa file"),
+            (".npmrc", "sensitive .npmrc file"),
+        ] {
+            let diff =
+                format!("diff --git a/{ruta} b/{ruta}\n+++ b/{ruta}\n@@ -0,0 +1 @@\n+SAFE=1\n");
+            let hallazgos = scan_diff_for_secrets(&diff);
+            assert!(
+                hallazgos
+                    .iter()
+                    .any(|f| f.pattern == patron && f.file == ruta),
+                "no se detectó {patron} en {ruta}: {hallazgos:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn aud022_diff_limpio_y_asignacion_corta_no_se_bloquean() {
+        let limpio = "diff --git a/src/app.js b/src/app.js\n+++ b/src/app.js\n@@ -1 +1 @@\n+const nombre = \"hola\";\n";
+        assert!(scan_diff_for_secrets(limpio).is_empty());
+        assert!(scan_diff_for_secrets("+api_key = short\n").is_empty());
+        // 15 caracteres: por debajo del umbral exigido
+        assert!(scan_diff_for_secrets("+token = abcdefghijklmno\n").is_empty());
+    }
+
+    #[test]
+    fn aud022_el_mensaje_no_expone_el_valor() {
+        let diff = "+token = abcdefghijklmnop\n";
+        let hallazgos = scan_diff_for_secrets(diff);
+        let mensaje = secret_guard_message(&hallazgos);
+        assert!(mensaje.starts_with(SECRET_GUARD_PREFIX));
+        assert!(mensaje.contains("long secret assignment"));
+        assert!(mensaje.contains("(unknown)"));
+        assert!(!mensaje.contains("abcdefghijklmnop"), "{mensaje}");
+    }
+
+    #[tokio::test]
+    async fn aud022_ask_llm_cloud_bloquea_antes_de_la_red() {
+        let diff = "+api_key = abcdefghijklmnop\n";
+        let error = ask_llm_if_ready(
+            &LlmProvider::OpenAi,
+            "http://127.0.0.1:9/v1",
+            "test-model",
+            "st-fake-api-key",
+            diff,
+        )
+        .await
+        .unwrap_err();
+        assert!(error.starts_with(SECRET_GUARD_PREFIX), "{error}");
+        assert!(!error.contains("abcdefghijklmnop"), "{error}");
     }
 }

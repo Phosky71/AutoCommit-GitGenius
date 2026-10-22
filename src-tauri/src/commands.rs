@@ -625,7 +625,17 @@ pub async fn get_masked_api_key(state: State<'_, AppState>) -> Result<String> {
 
 #[tauri::command]
 pub async fn validate_repo_path(path: String) -> Result<bool> {
-    Ok(std::path::Path::new(&path).join(".git").is_dir())
+    // AUD-030: un worktree/submódulo usa `.git` como ARCHIVO con `gitdir:`;
+    // un repo bare no tiene `.git`. Ambos son repositorios git válidos.
+    let p = std::path::Path::new(&path);
+    if !p.is_dir() {
+        return Ok(false);
+    }
+    let dot_git = p.join(".git");
+    if dot_git.is_dir() || dot_git.is_file() {
+        return Ok(true);
+    }
+    Ok(p.join("HEAD").is_file() && p.join("objects").is_dir() && p.join("refs").is_dir())
 }
 
 #[tauri::command]
@@ -641,6 +651,19 @@ pub async fn get_current_branch(path: String) -> Result<String> {
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
+/// AUD-033: oculta únicamente la línea simbólica `<remoto>/HEAD [-> ...]`;
+/// una rama real como `origin/fix/HEAD-detection` debe seguir visible.
+fn es_head_simbolico_remoto(linea: &str) -> bool {
+    let mut partes = linea.split_whitespace();
+    let Some(nombre) = partes.next() else {
+        return false;
+    };
+    if !nombre.ends_with("/HEAD") {
+        return false;
+    }
+    matches!(partes.next(), None | Some("->"))
+}
+
 #[tauri::command]
 pub async fn list_remote_branches(path: String) -> Result<Vec<String>> {
     let out = run_git(&path, ["branch", "-r"], &[], GIT_DEFAULT_TIMEOUT)
@@ -649,7 +672,7 @@ pub async fn list_remote_branches(path: String) -> Result<Vec<String>> {
     Ok(String::from_utf8_lossy(&out.stdout)
         .lines()
         .map(|l| l.trim().to_string())
-        .filter(|l| !l.is_empty() && !l.contains("HEAD"))
+        .filter(|l| !l.is_empty() && !es_head_simbolico_remoto(l))
         .collect())
 }
 
@@ -1077,5 +1100,21 @@ mod tests_open_url {
         ] {
             assert!(!is_safe_open_url(url), "{:?}", url);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests_remote_head {
+    use super::es_head_simbolico_remoto;
+
+    #[test]
+    fn aud033_solo_filtra_la_linea_simbolica_head() {
+        assert!(es_head_simbolico_remoto("origin/HEAD"));
+        assert!(es_head_simbolico_remoto("origin/HEAD -> origin/main"));
+        assert!(es_head_simbolico_remoto("upstream/HEAD -> upstream/trunk"));
+        assert!(!es_head_simbolico_remoto("origin/main"));
+        assert!(!es_head_simbolico_remoto("origin/fix/HEAD-detection"));
+        assert!(!es_head_simbolico_remoto("origin/HEAD-fix"));
+        assert!(!es_head_simbolico_remoto(""));
     }
 }

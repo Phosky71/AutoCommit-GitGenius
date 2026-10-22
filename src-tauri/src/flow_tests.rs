@@ -19,6 +19,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use crate::commands::{
     cancel_pending, confirm_commit, export_history_csv, get_config, run_commit, save_settings,
+    validate_repo_path,
 };
 use crate::config::{
     clear_config_path_override, set_config_path_override, set_pending_approval, AppState,
@@ -1863,6 +1864,60 @@ async fn aud035_no_empuja_si_la_rama_actual_no_es_la_configurada() {
     );
 
     clear_config_path_override();
+}
+
+// ---------- 8e. AUD-030: worktrees y repos bare ----------
+
+#[tokio::test]
+async fn aud030_validate_acepta_worktree_y_bare() {
+    let _lock = test_lock().await;
+    let tmp = TempDir::new("aud030");
+    let repo = tmp.path().join("repo");
+    init_repo(&repo);
+    assert!(
+        validate_repo_path(repo.to_string_lossy().to_string())
+            .await
+            .expect("validate repo normal"),
+        "un repo con .git directorio debe ser válido"
+    );
+
+    let worktree = tmp.path().join("worktree");
+    git_ok(
+        &repo,
+        &[
+            "worktree",
+            "add",
+            &worktree.to_string_lossy(),
+            "-b",
+            "wt-aud030",
+        ],
+    );
+    assert!(worktree.join(".git").is_file(), "worktree usa .git archivo");
+    assert!(
+        validate_repo_path(worktree.to_string_lossy().to_string())
+            .await
+            .expect("validate worktree"),
+        "un worktree con .git archivo debe ser válido"
+    );
+
+    let bare = tmp.path().join("bare.git");
+    fs::create_dir_all(&bare).unwrap();
+    git_ok(&bare, &["init", "--bare", "-q"]);
+    assert!(
+        validate_repo_path(bare.to_string_lossy().to_string())
+            .await
+            .expect("validate bare"),
+        "un repo bare debe ser válido"
+    );
+
+    let no_repo = tmp.path().join("no-repo");
+    fs::create_dir_all(&no_repo).unwrap();
+    assert!(
+        !validate_repo_path(no_repo.to_string_lossy().to_string())
+            .await
+            .expect("validate no-repo"),
+        "un directorio normal no debe ser válido"
+    );
 }
 
 // ---------- 8d. AUD-017: dry run sin HEAD incluye untracked ----------

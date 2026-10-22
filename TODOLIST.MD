@@ -5,7 +5,7 @@
 
 - [x] **Actualizar README.MD** — hecho (2026-10-19): release v1.1.2, modos de disparo, estructura actual del frontend y issues conocidos.
 
-## v1.1.3 — cierre de auditoría (rama `fix/v1.1.3`, pendiente de publicar)
+## v1.1.3 — cierre de auditoría (rama `release/1.1.3`, versión en código; publicación pendiente)
 
 - [x] **AUD-018** — `stderr` redactado en errores de push/commit; fallback al código de salida si está vacío.
 - [x] **AUD-022/AUD-039** — guarda best-effort de secretos antes de enviar diffs fuera del equipo (API key o endpoint remoto, incluido Custom); mensaje heurístico, aviso `ai-secret-guard` en smart trigger y aviso en Settings cuando el envío es off-device.

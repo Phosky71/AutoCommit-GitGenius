@@ -8,9 +8,9 @@
 ## v1.1.3 — cierre de auditoría (rama `fix/v1.1.3`, pendiente de publicar)
 
 - [x] **AUD-018** — `stderr` redactado en errores de push/commit; fallback al código de salida si está vacío.
-- [x] **AUD-022** — guarda best-effort de secretos antes de enviar diffs a LLMs cloud; mensaje heurístico, aviso `ai-secret-guard` en smart trigger y aviso en Settings.
+- [x] **AUD-022/AUD-039** — guarda best-effort de secretos antes de enviar diffs fuera del equipo (API key o endpoint remoto, incluido Custom); mensaje heurístico, aviso `ai-secret-guard` en smart trigger y aviso en Settings cuando el envío es off-device.
 - [x] **AUD-021** — `max_tokens` configurable (64–4096, default 512) y HTTP 429 con `Retry-After` acotado sin reintentos.
-- [x] **AUD-035** — no se hace push ni tag si `HEAD` no coincide con la branch configurada.
+- [x] **AUD-035** — el commit y el tag local se crean siempre; solo se omite el push de rama y de tag si `HEAD` no coincide con la branch configurada.
 - [x] **AUD-017** — dry run sin `HEAD` incluye untracked mediante índice temporal.
 - [x] **AUD-027/028/029** — robustez del estado vacío, escape de branch y aviso visible si falta el bridge de Tauri.
 - [x] **AUD-030/033** — validación de worktrees, `.git` archivo y bare repos; filtro preciso de `<remoto>/HEAD`.

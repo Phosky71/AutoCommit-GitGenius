@@ -36,7 +36,7 @@ cargo clippy --all-targets --locked -- -D warnings
 cargo test --locked
 ```
 
-La suite actual tiene **106 tests** (incluye flujos reales con repositorios temporales para push, dry run, worktrees, CSV y secretos). En frontend, `node --check` sobre `frontend/js/*.js` detecta errores de sintaxis; la comprobación visual se hace con `npm run dev` y el banner de bridge ausente es el comportamiento esperado si se abre la UI sin Tauri.
+La suite actual tiene **114 tests** (incluye flujos reales con repositorios temporales para push, dry run, worktrees, CSV y secretos, además de envío off-device y escaneo de secretos). En frontend, `node --check` sobre `frontend/js/*.js` detecta errores de sintaxis; la comprobación visual se hace con `npm run dev` y el banner de bridge ausente es el comportamiento esperado si se abre la UI sin Tauri.
 
 > Los tests no deben usar credenciales reales. Usa valores sintéticos y repositorios temporales.
 
@@ -75,7 +75,7 @@ AutoCommit-GitGenius/
 
 - Mensajes de commit según **Conventional Commits** (la app exige ese formato al LLM en su propio prompt, `llm.rs::SYSTEM_PROMPT`).
 - Documentación interna del proyecto en **español** (`docs/`, TODOLIST). El README es bilingüe (EN/ES) por ser proyecto público open source.
-- Tests: suite Rust en `src-tauri` (`cargo test --locked`, 106 tests); la UI se verifica manualmente con `npm run dev` y dry run.
+- Tests: suite Rust en `src-tauri` (`cargo test --locked`, 114 tests); la UI se verifica manualmente con `npm run dev` y dry run.
 - Config local de desarrollo: la app crea/lee `%APPDATA%\auto-commit-app\config.json` — al probar conviene revisar ese archivo si algo no persiste como se espera.
 
 ## Rama y flujo

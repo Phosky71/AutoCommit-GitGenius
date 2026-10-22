@@ -156,7 +156,7 @@ This means you can have one repository auto-committing every 15 minutes and anot
 
 The application is provider-agnostic. You can point it at a local server running LM Studio or Ollama with no API key required, or configure it with a cloud provider of your choice. The base URL, model name, API key, and `max_tokens` (64–4096, default 512) are all user-configurable from the Settings panel. HTTP 429 responses respect a bounded `Retry-After` header without retry loops, and the connection test uses the selected provider.
 
-Before any diff is sent to a provider that uses an API key, a best-effort secret guard scans it for likely credentials. If something is detected, the cloud call is skipped and the heuristic message is used; the AI smart-trigger path also emits an `ai-secret-guard` warning, and Settings warns whenever a cloud provider is selected. The guard never logs or transmits the matched value.
+Before a diff is sent to a provider that can send it off-device (API key or non-loopback endpoint, including Custom), a best-effort secret guard scans it for likely credentials. If something is detected, the call is skipped and the heuristic message is used; the AI smart-trigger path also emits an `ai-secret-guard` warning, and Settings warns whenever a provider would send off-device. The guard never logs or transmits the matched value.
 
 ### Per-repository trigger modes
 
@@ -173,7 +173,7 @@ Repositories can be reordered by **drag & drop** or with ordering buttons, and *
 
 A Git token can be configured in Settings for repositories with push enabled. The token is passed to `git push` through the `GIT_CONFIG_COUNT/KEY/VALUE` environment variables (`http.extraHeader` with `Authorization: Basic ...`), so it never appears in the process command line or in `.git/config`; pushing happens silently in the background without interactive credentials or a configured credential helper. Requires Git >= 2.31.
 
-Push and tag operations are skipped when the current `HEAD` does not match the repository's configured push branch. The result message and history explain the skip instead of pushing the wrong branch.
+The commit and local tag are always created. Push of the branch and of the tag are skipped when the current `HEAD` does not match the repository's configured push branch; the result message and history explain the skip instead of pushing the wrong branch.
 
 ### Three commit generation modes
 
@@ -405,7 +405,7 @@ All settings are stored as a single JSON file in the OS user config directory:
 
 The config file stores global settings, all repository entries, theme preference, and the full commit history. It is created automatically on first run.
 
-> **Security note:** API keys and the Git push token (`git_token`) are stored in **plain text** in this local file. OS keyring storage is not implemented yet (deferred to v1.2.0), so restrict access to the file and never commit it or paste it into issues. Before sending a diff to a cloud provider, the app performs a **best-effort** scan for likely secrets and falls back to a heuristic message when it finds one; cloud providers are flagged in Settings and the AI trigger emits a warning. This reduces risk but is not a guarantee. For sensitive code, use a local provider (LM Studio, Ollama, LocalAI) or review the diff manually. Never use real production credentials in test repositories.
+> **Security note:** API keys and the Git push token (`git_token`) are stored in **plain text** in this local file. OS keyring storage is not implemented yet (deferred to v1.2.0), so restrict access to the file and never commit it or paste it into issues. Before sending a diff to a provider that can send it off-device, the app performs a **best-effort** scan for likely secrets and falls back to a heuristic message when it finds one; providers that would send off-device are flagged in Settings and the AI trigger emits a warning. This reduces risk but is not a guarantee. For sensitive code, use a local provider (LM Studio, Ollama, LocalAI) or review the diff manually. Never use real production credentials in test repositories.
 
 ---
 
@@ -458,9 +458,9 @@ This project is actively developed. The following issues are currently known and
 |---|---|
 | Done | Async Git execution — `std::process::Command` calls in `git.rs` and `commands.rs` migrated to `tokio::process::Command` (`run_git` helper, timeouts, `kill_on_drop`); config persistence moved to `spawn_blocking`. Long operations (e.g. `git push`) no longer block the UI (AUD-007). |
 | Resolved in v1.1.3 (pending publication) | Push and commit errors include redacted `stderr`; when `stderr` is empty the exit code is shown instead of an opaque failure (AUD-018). |
-| Resolved in v1.1.3 (pending publication) | Best-effort secret guard before cloud LLM calls; detected diffs fall back to the heuristic message, the AI trigger emits an `ai-secret-guard` event, and Settings warns for cloud providers (AUD-022). |
+| Resolved in v1.1.3 (pending publication) | Best-effort secret guard before off-device LLM calls; detected diffs fall back to the heuristic message, the AI trigger emits an `ai-secret-guard` event, and Settings warns when a provider would send off-device (AUD-022/AUD-039). |
 | Resolved in v1.1.3 (pending publication) | `max_tokens` is configurable (64–4096, default 512); HTTP 429 responses respect a `Retry-After` value bounded to 3600 seconds without retry loops (AUD-021). |
-| Resolved in v1.1.3 (pending publication) | Push and tag operations are skipped when `HEAD` differs from the configured push branch; the result and history explain why (AUD-035). |
+| Resolved in v1.1.3 (pending publication) | The commit and local tag are always created; push of branch and tag is skipped when `HEAD` differs from the configured push branch; the result and history explain why (AUD-035). |
 | Resolved in v1.1.3 (pending publication) | Dry run on a repository without `HEAD` includes untracked files through a temporary index (AUD-017). |
 | Resolved in v1.1.3 (pending publication) | Frontend robustness: delegated empty-state action, unescaped branch labels fixed, and a visible banner when the Tauri bridge is unavailable (AUD-027/028/029). |
 | Resolved in v1.1.3 (pending publication) | Repository validation accepts `.git` directories, `.git` files (worktrees/submodules), and bare repositories; remote listing hides only the symbolic `<remote>/HEAD` line (AUD-030/033). |
@@ -603,7 +603,7 @@ Esto permite, por ejemplo, tener un repositorio haciendo auto-commit cada 15 min
 
 La aplicación es agnóstica al proveedor. Se puede apuntar a un servidor local con LM Studio u Ollama sin necesitar API key, o configurar un proveedor cloud. La base URL, el nombre del modelo, la API key y `max_tokens` (64–4096, por defecto 512) son configurables desde el panel de Settings. Las respuestas HTTP 429 respetan un `Retry-After` acotado sin bucles de reintento, y el test de conexión usa el proveedor seleccionado.
 
-Antes de enviar un diff a un proveedor que usa API key, una guarda best-effort escanea posibles credenciales. Si detecta algo, se omite la llamada cloud y se usa el mensaje heurístico; el flujo de smart trigger también emite un aviso `ai-secret-guard`, y Settings avisa siempre que se selecciona un proveedor cloud. La guarda nunca registra ni transmite el valor detectado.
+Antes de enviar un diff a un proveedor que puede enviarlo fuera del equipo (API key o endpoint no loopback, incluido Custom), una guarda best-effort escanea posibles credenciales. Si detecta algo, se omite la llamada y se usa el mensaje heurístico; el flujo de smart trigger también emite un aviso `ai-secret-guard`, y Settings avisa siempre que el proveedor enviaría fuera del equipo. La guarda nunca registra ni transmite el valor detectado.
 
 ### Modos de disparo por repositorio
 
@@ -620,7 +620,7 @@ Los repositorios se pueden reordenar con **drag & drop** o con botones de orden,
 
 Se puede configurar un token de Git en Settings para los repositorios con push habilitado. El token se pasa a `git push` mediante las variables de entorno `GIT_CONFIG_COUNT/KEY/VALUE` (`http.extraHeader` con `Authorization: Basic ...`), de forma que no aparece en la línea de comandos del proceso ni en `.git/config`; el push ocurre silenciosamente sin credenciales interactivas ni credential helper configurado. Requiere Git >= 2.31.
 
-Las operaciones de push y tag se omiten cuando el `HEAD` actual no coincide con la branch de push configurada. El mensaje de resultado y el historial explican la omisión en lugar de empujar la rama equivocada.
+El commit y el tag local se crean siempre. El push de la rama y del tag se omite cuando el `HEAD` actual no coincide con la branch de push configurada; el mensaje de resultado y el historial explican la omisión en lugar de empujar la rama equivocada.
 
 ### Tres modos de generación
 
@@ -831,7 +831,7 @@ Toda la configuración se guarda en un único archivo JSON en el directorio de c
 
 El archivo almacena ajustes globales, todos los repositorios configurados, preferencia de tema e historial completo de commits. Se crea automáticamente en el primer uso.
 
-> **Aviso de seguridad:** las API keys y el token de push de Git (`git_token`) se almacenan en **texto plano** en este archivo local. El almacenamiento en el keyring del sistema operativo todavía no está implementado (diferido a v1.2.0), así que restringe el acceso al archivo y no lo subas al repositorio ni pegues su contenido en issues. Antes de enviar un diff a un proveedor cloud, la app hace un escaneo **best-effort** de posibles secretos y, si encuentra algo, usa el mensaje heurístico; los proveedores cloud se señalan en Settings y el smart trigger emite un aviso. Esto reduce el riesgo pero no es una garantía. Para código sensible, usa un proveedor local (LM Studio, Ollama, LocalAI) o revisa el diff manualmente. No uses credenciales reales de producción en repositorios de prueba.
+> **Aviso de seguridad:** las API keys y el token de push de Git (`git_token`) se almacenan en **texto plano** en este archivo local. El almacenamiento en el keyring del sistema operativo todavía no está implementado (diferido a v1.2.0), así que restringe el acceso al archivo y no lo subas al repositorio ni pegues su contenido en issues. Antes de enviar un diff a un proveedor que puede enviarlo fuera del equipo, la app hace un escaneo **best-effort** de posibles secretos y, si encuentra algo, usa el mensaje heurístico; los proveedores que enviarían fuera del equipo se señalan en Settings y el smart trigger emite un aviso. Esto reduce el riesgo pero no es una garantía. Para código sensible, usa un proveedor local (LM Studio, Ollama, LocalAI) o revisa el diff manualmente. No uses credenciales reales de producción en repositorios de prueba.
 
 ---
 
@@ -884,9 +884,9 @@ Este proyecto está en desarrollo activo. Los siguientes problemas son conocidos
 |---|---|
 | Hecho | Ejecución de Git asíncrona — llamadas con `std::process::Command` en `git.rs` y `commands.rs` migradas a `tokio::process::Command` (helper `run_git`, timeouts, `kill_on_drop`); persistencia en `spawn_blocking`. Las operaciones largas (p. ej. `git push`) ya no bloquean la UI (AUD-007). |
 | Resuelto en v1.1.3 (pendiente de publicar) | Los errores de push y commit incluyen `stderr` redactado; si `stderr` está vacío se muestra el código de salida en lugar de un fallo opaco (AUD-018). |
-| Resuelto en v1.1.3 (pendiente de publicar) | Guarda best-effort de secretos antes de llamar a LLMs cloud; si detecta un diff sensible usa el mensaje heurístico, el smart trigger emite `ai-secret-guard` y Settings avisa para proveedores cloud (AUD-022). |
+| Resuelto en v1.1.3 (pendiente de publicar) | Guarda best-effort de secretos antes de llamar a proveedores off-device; si detecta un diff sensible usa el mensaje heurístico, el smart trigger emite `ai-secret-guard` y Settings avisa cuando el envío es off-device (AUD-022/AUD-039). |
 | Resuelto en v1.1.3 (pendiente de publicar) | `max_tokens` configurable (64–4096, por defecto 512); las respuestas HTTP 429 respetan `Retry-After` acotado a 3600 s sin bucles de reintento (AUD-021). |
-| Resuelto en v1.1.3 (pendiente de publicar) | Push y tag se omiten cuando `HEAD` difiere de la branch de push configurada; el resultado y el historial explican el motivo (AUD-035). |
+| Resuelto en v1.1.3 (pendiente de publicar) | El commit y el tag local se crean siempre; el push de rama y tag se omite cuando `HEAD` difiere de la branch de push configurada; el resultado y el historial explican el motivo (AUD-035). |
 | Resuelto en v1.1.3 (pendiente de publicar) | El dry run sin `HEAD` incluye archivos untracked mediante un índice temporal (AUD-017). |
 | Resuelto en v1.1.3 (pendiente de publicar) | Robustez frontend: acción delegada del estado vacío, escape correcto de la branch y banner visible cuando falta el bridge de Tauri (AUD-027/028/029). |
 | Resuelto en v1.1.3 (pendiente de publicar) | La validación acepta `.git` directorio, `.git` archivo (worktrees/submódulos) y repos bare; el listado remoto oculta solo la línea simbólica `<remoto>/HEAD` (AUD-030/033). |

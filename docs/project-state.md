@@ -14,16 +14,16 @@ Aplicación de escritorio (Tauri v2 + Rust + frontend HTML/CSS/JS) que automatiz
 - **Versión publicada: v1.1.2** (último release en GitHub Releases, build multiplataforma vía `tauri-apps/tauri-action`).
 - Plataformas con binarios en v1.1.2: Windows (instalador NSIS + MSI), macOS (dmg + app.tar.gz, Apple Silicon) y Linux (AppImage, deb, rpm) — Linux es nuevo a partir de v1.1.2.
 - Versión en código: `1.1.2` (coincide en `package.json` y `src-tauri/tauri.conf.json`). **No se ha hecho bump a 1.1.3**: la publicación se prepara en la rama `fix/v1.1.3`.
-- La rama de trabajo es `fix/v1.1.3`, basada en `origin/master` (`6fb0cda`). Los cierres de auditoría ocupan 11 commits de código (último HEAD de código: `7382378`) y se documentan en un commit separado. **Todavía no se ha empujado ni abierto PR**; `master` sigue emparejada con `origin/master`.
+- La rama de trabajo es `fix/v1.1.3`, publicada en el PR #3 y pendiente de fusión. Los cierres de auditoría ocupan 16 commits de código (4 nuevos en esta corrección) más el commit de documentación. `master` sigue en `6fb0cda` hasta el merge.
 
 ## Cambios recientes
 
 ### Cierre de auditoría en `fix/v1.1.3` (pendiente de publicar)
 
 - **AUD-018**: los errores de `git push` y `git commit` incluyen `stderr` redactado y truncado; si `stderr` está vacío se muestra el código de salida. La aserción del test de push sin credenciales se ajustó para no depender del texto exacto de Git.
-- **AUD-022**: guarda de secretos antes de enviar diffs a proveedores con API key. Si detecta un patrón probable, no llama al cloud y usa el mensaje heurístico; el flujo de smart trigger emite además `ai-secret-guard`, y Settings avisa para proveedores cloud. Nunca registra ni transmite el valor detectado.
+- **AUD-022/AUD-039**: guarda de secretos antes de enviar diffs fuera del equipo (API key o endpoint remoto, incluido Custom). Si detecta un patrón probable, no llama al proveedor y usa el mensaje heurístico; el flujo de smart trigger emite además `ai-secret-guard`, y Settings avisa cuando el envío es off-device. Nunca registra ni transmite el valor detectado.
 - **AUD-021**: `max_tokens` configurable con validación 64–4096 (default 512). Las respuestas HTTP 429 respetan `Retry-After` acotado a 3600 s y no se reintentan en bucle.
-- **AUD-035**: push y tag solo se ejecutan si `HEAD` coincide con `push_branch`; en caso contrario se omite y se informa en el resultado y el historial.
+- **AUD-035**: el commit y el tag local se crean siempre; solo se omite el push de rama y de tag si `HEAD` no coincide con `push_branch`, informando en el resultado y el historial.
 - **AUD-017**: el dry run de un repositorio sin `HEAD` incluye archivos untracked mediante un índice temporal.
 - **AUD-027/028/029**: botón del estado vacío por delegación, branch sin doble escape y banner visible si falta el bridge de Tauri (en vez de promesas que resolvían `null`).
 - **AUD-030/033**: `validate_repo_path` acepta `.git` directorio, `.git` archivo (worktree/submódulo) y bare repos; `list_remote_branches` oculta únicamente la línea simbólica `<remoto>/HEAD`, no ramas que contengan `HEAD`.
@@ -43,7 +43,7 @@ Aplicación de escritorio (Tauri v2 + Rust + frontend HTML/CSS/JS) que automatiz
 ## Problemas conocidos (ver `TODOLIST.MD`)
 
 - **Hecho: migración a tokio::process::Command completada (AUD-007, fase 1+2).** `run_git` con timeouts/`kill_on_drop`; persistencia en `spawn_blocking`. No quedan llamadas bloqueantes en el pipeline Git; `open_url` es fire-and-forget. Las operaciones largas (git push) ya no bloquean la UI.
-- **Pendiente de publicación:** los cierres AUD-017/018/021/022/026/027/028/029/030/031/033/035 están en `fix/v1.1.3`, pero no en los binarios v1.1.2. La verificación final y el PR siguen pendientes de confirmación.
+- **Pendiente de publicación:** los cierres AUD-017/018/021/022/026/027/028/029/030/031/033/035/039 están en `fix/v1.1.3`, publicados en el PR #3. La verificación final y el merge siguen pendientes de confirmación.
 - **AUD-024 (v1.2.0):** no hay integración con el keyring del sistema; API keys y `git_token` se guardan en texto plano en `config.json`. La guarda de secretos cloud es best-effort y no sustituye la protección del archivo ni la revisión manual.
 - **Validación vs. flujo:** la validación reconoce bare repos y worktrees, pero el flujo normal de commit sigue necesitando un working tree con cambios (`git add`/`git commit`); un bare repo no es un destino de commits.
 
@@ -52,8 +52,8 @@ Aplicación de escritorio (Tauri v2 + Rust + frontend HTML/CSS/JS) que automatiz
 - **Compatibilidad hacia atrás del `config.json`**: los campos nuevos (`git_token`, `trigger_mode`, `pinned`, `timer_enabled`, `theme`) llevan `#[serde(default)]` o default functions; si añades campos nuevos a `AppConfig`/`RepoEntry`, sigue la misma pauta para que config antiguos sigan cargando.
 - **Persistencia atómica**: `persist_config` escribe primero a `config.tmp` (extensión `.tmp` sobre `config.json`) y luego hace `rename` — no cambiar a escritura directa.
 - **API keys y `git_token` en texto plano** en `%APPDATA%\auto-commit-app\config.json`. Es una decisión asumida y documentada en el README; no copiar el contenido del config a ningún sitio. El keyring se abordará en v1.2.0 (AUD-024).
-- **Guarda de secretos best-effort (AUD-022):** solo se aplica a proveedores con API key. Detecta patrones habituales, pero no es un análisis exhaustivo; para código sensible conviene usar un proveedor local o revisar el diff.
-- **Push seguro (AUD-035):** si `HEAD` no coincide con `push_branch`, no se hace push ni tag. No relajar esta comprobación sin revisar el flujo de confirmación.
+- **Guarda de secretos best-effort (AUD-022/AUD-039):** se aplica cuando el diff puede salir del equipo (API key o host no loopback, incluido Custom). Detecta patrones ampliados y falsos positivos comunes, pero no es un análisis exhaustivo; para código sensible conviene usar un proveedor local o revisar el diff.
+- **Push seguro (AUD-035):** si `HEAD` no coincide con `push_branch`, no se hace push de rama ni de tag, pero el commit y el tag local sí se crean. No relajar esta comprobación sin revisar el flujo de confirmación.
 - **`max_tokens` (AUD-021):** válido solo en 64–4096; default 512. El límite se valida también al cargar/guardar ajustes.
 - El historial (`commit_history`) se trunca a 1000 entradas en `apply_history_entry`.
 - `smart` y `ai` gastan tokens del proveedor configurado; `ask_llm_if_ready` trunca el diff de entrada deliberadamente.

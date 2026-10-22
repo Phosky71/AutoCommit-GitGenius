@@ -25,7 +25,7 @@ Aplicación de escritorio Tauri v2 con backend en Rust y frontend web (HTML/CSS/
 | Módulo | Responsabilidad |
 |---|---|
 | `main.rs` | Punto de entrada, builder de Tauri, registro de comandos, gestión del estado `AppState`. |
-| `commands.rs` | Todos los comandos expuestos por IPC (commit manual, dry run, CRUD de repos, settings, export CSV/JSON, start/stop del timer). |
+| `commands.rs` | Todos los comandos expuestos por IPC (commit manual, dry run, CRUD de repos, settings, export CSV/JSON, start del timer). |
 | `config.rs` | `AppConfig`, `RepoEntry`, `CommitHistoryEntry`, enums `LlmProvider` y `SmartMode`, por defecto por proveedor, persistencia JSON atómica y helpers (hash de diffs, timestamps saneados). |
 | `git.rs` | Ejecución de comandos Git como procesos hijo, análisis de diffs (`DiffStats`), generación de mensajes heurísticos de fallback y ejecución del pipeline commit + push. |
 | `llm.rs` | Cliente HTTP (reqwest, client estático con timeout de 45 s), prompt del sistema, llamada a chat completions (compatibel OpenAI) o a la API `/messages` de Anthropic, saneo de respuestas y `ask_llm_if_ready` para el smart trigger con IA. |

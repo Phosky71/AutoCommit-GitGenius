@@ -45,7 +45,6 @@ function renderRepos() {
         grid.appendChild(empty);
         empty.style.display = '';
         if (sub) sub.textContent = 'No repositories configured';
-        document.getElementById('btn-add-repo-empty')?.addEventListener('click', () => openEditRepoModal(null));
         return;
     }
 
@@ -116,11 +115,11 @@ function renderRepos() {
         <span class="badge ${repo.enabled ? 'badge-running' : 'badge-paused'}">${repo.enabled ? '&nbsp;Running&nbsp;' : 'Paused'}</span>
       </div>
       <div class="repo-card-actions">
-        <button class="btn btn-primary btn-sm repo-commit-btn" data-id="${escHtml(repo.id)}" data-path="${escHtml(repo.path)}" id="commit-btn-${escHtml(repo.id)}">
+        <button class="btn btn-primary btn-sm repo-commit-btn" data-id="${dom.escHtml(repo.id)}" data-path="${dom.escHtml(repo.path)}" id="commit-btn-${dom.escHtml(repo.id)}">
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" pointer-events="none"><polyline points="20 6 9 17 4 12"/></svg> Commit now
         </button>
-        <button class="btn btn-secondary btn-sm repo-dryrun-btn" data-path="${escHtml(repo.path)}">Dry run</button>
-        <button class="btn btn-secondary btn-sm repo-diff-btn" data-path="${escHtml(repo.path)}" data-target="diff-${escHtml(repo.id)}">Diff</button>
+        <button class="btn btn-secondary btn-sm repo-dryrun-btn" data-path="${dom.escHtml(repo.path)}">Dry run</button>
+        <button class="btn btn-secondary btn-sm repo-diff-btn" data-path="${dom.escHtml(repo.path)}" data-target="diff-${dom.escHtml(repo.id)}">Diff</button>
         <div class="diff-info" id="diff-${repo.id}"></div>
       </div>
     </div>`;
@@ -139,6 +138,11 @@ function setupRepoDelegation() {
 
     grid.addEventListener('click', e => {
         const target = e.target;
+
+        // AUD-027: el botón del estado vacío se recrea; la delegación evita
+        // listeners duplicados y funciona tras cada render.
+        const emptyAddBtn = target.closest('#btn-add-repo-empty');
+        if (emptyAddBtn) { openEditRepoModal(null); return; }
 
         // -----------------------------------------------------
         // NUEVO: Delegación de clics en las flechas de ordenación
@@ -218,7 +222,8 @@ async function loadBranchForRepo(repo) {
     try {
         const branch = await api.getCurrentBranch(repo.path);
         const el = document.querySelector(`#branch-${repo.id} span`);
-        if (el) el.textContent = dom.escHtml(branch);
+        // AUD-028: textContent ya escapa; escapar de nuevo mostraba &amp;.
+        if (el) el.textContent = branch || '—';
     } catch (e) { }
 }
 

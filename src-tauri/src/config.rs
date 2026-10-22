@@ -3,6 +3,7 @@ use std::collections::hash_map::DefaultHasher;
 use std::collections::HashMap;
 use std::fs;
 use std::hash::{Hash, Hasher};
+use std::net::IpAddr;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -76,6 +77,80 @@ impl LlmProvider {
     }
 }
 
+/// Decide si el diff puede salir del equipo. No basta el enum del proveedor:
+/// `Custom` puede apuntar a un endpoint cloud y los proveedores locales pueden
+/// llevar una API key. Si no se puede interpretar la URL, se asume remoto.
+pub fn sends_diff_off_device(provider: &LlmProvider, base_url: &str, api_key: &str) -> bool {
+    provider.requires_api_key()
+        || !api_key.trim().is_empty()
+        || !base_url_host(base_url)
+            .map(host_is_loopback)
+            .unwrap_or(false)
+}
+
+/// Extrae el host de una URL http(s) sin aceptar atajos por substring. Los
+/// userinfo se descartan por el último `@` y el puerto solo se elimina cuando
+/// es numérico; un host con puerto no numérico se considera remoto.
+fn base_url_host(base_url: &str) -> Option<&str> {
+    let trimmed = base_url.trim();
+    let (scheme, rest) = trimmed.split_once("://")?;
+    if !scheme.eq_ignore_ascii_case("http") && !scheme.eq_ignore_ascii_case("https") {
+        return None;
+    }
+
+    let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let authority = &rest[..authority_end];
+    if authority.is_empty() || authority.chars().any(|c| c.is_whitespace() || c == '\\') {
+        return None;
+    }
+
+    let authority = authority
+        .rsplit_once('@')
+        .map(|(_, host)| host)
+        .unwrap_or(authority);
+    if authority.is_empty() {
+        return None;
+    }
+
+    if let Some(after_open) = authority.strip_prefix('[') {
+        let close = after_open.find(']')?;
+        let host = &after_open[..close];
+        let after = &after_open[close + 1..];
+        if !after.is_empty() {
+            let port = after.strip_prefix(':')?;
+            if port.is_empty() || !port.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+        }
+        return Some(host);
+    }
+
+    // IPv6 sin corchetes: no tiene puerto separable de forma fiable.
+    if authority.matches(':').count() > 1 {
+        return Some(authority);
+    }
+
+    if let Some((host, port)) = authority.rsplit_once(':') {
+        if host.is_empty() {
+            return None;
+        }
+        if !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()) {
+            return Some(host);
+        }
+    }
+
+    Some(authority)
+}
+
+fn host_is_loopback(host: &str) -> bool {
+    if host.eq_ignore_ascii_case("localhost") {
+        return true;
+    }
+    host.parse::<IpAddr>()
+        .map(|ip| ip.is_loopback())
+        .unwrap_or(false)
+}
+
 // ---------- SMART MODE ----------
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
@@ -144,6 +219,9 @@ pub struct CommitHistoryEntry {
 
 #[derive(Serialize, Deserialize, Clone)]
 pub struct AppConfig {
+    // LEGACY (AUD-026): el flujo single-repo original fue sustituido por
+    // `repos[]`. Estos campos se conservan serializados para no romper
+    // config.json antiguos; la lógica nueva no debe usarlos.
     pub repo_path: String,
     pub auto_commit_enabled: bool,
     pub interval_minutes: u64,
@@ -152,6 +230,10 @@ pub struct AppConfig {
     pub llm_base_url: String,
     pub llm_model_name: String,
     pub llm_api_key: String,
+    // AUD-021: límite de tokens de salida del LLM (64..=4096). El default
+    // mantiene compatibilidad con config.json antiguos sin este campo.
+    #[serde(default = "default_max_tokens")]
+    pub max_tokens: u32,
     pub smart_mode: SmartMode,
     pub smart_threshold_lines: u64,
     pub push_enabled: bool,
@@ -176,6 +258,13 @@ fn default_theme() -> String {
     "dark".to_string()
 }
 
+fn default_max_tokens() -> u32 {
+    512
+}
+
+pub const MIN_MAX_TOKENS: u32 = 64;
+pub const MAX_MAX_TOKENS: u32 = 4096;
+
 impl Default for AppConfig {
     fn default() -> Self {
         let provider = LlmProvider::default();
@@ -187,6 +276,7 @@ impl Default for AppConfig {
             llm_base_url: provider.default_base_url().to_string(),
             llm_model_name: provider.default_model().to_string(),
             llm_api_key: String::new(),
+            max_tokens: default_max_tokens(),
             provider,
             smart_mode: SmartMode::default(),
             smart_threshold_lines: 10,
@@ -365,16 +455,6 @@ pub fn get_config_path() -> Result<PathBuf> {
     Ok(path)
 }
 
-pub fn mask_api_key(key: &str) -> String {
-    let chars_count = key.chars().count();
-    if chars_count <= 4 {
-        return "****".to_string();
-    }
-
-    let last_four: String = key.chars().skip(chars_count - 4).collect();
-    format!("sk-...{}", last_four)
-}
-
 pub fn persist_config(config: &AppConfig) -> Result<()> {
     let path = get_config_path()?;
     let mut temp_path = path.clone();
@@ -439,6 +519,85 @@ mod tests {
         let p: PendingCommit = serde_json::from_str(json).expect("deser old payload");
         assert_eq!(p.repo_path, "");
         assert_eq!(p.message, "m");
+    }
+
+    // AUD-039: la decisión de enviar fuera del equipo depende del endpoint y de
+    // la clave, no solo del enum del proveedor. Los hosts engañosos deben caer
+    // siempre del lado conservador (remoto).
+    #[test]
+    fn sends_diff_off_device_usa_endpoint_y_clave() {
+        let casos = [
+            (LlmProvider::OpenAi, "http://127.0.0.1:9/v1", "", true),
+            (
+                LlmProvider::Custom,
+                "http://127.0.0.1:8000/v1",
+                "st-fake",
+                true,
+            ),
+            (LlmProvider::Custom, "http://localhost:8000/v1", "", false),
+            (
+                LlmProvider::Custom,
+                "http://localhost:8000/v1",
+                "   ",
+                false,
+            ),
+            (LlmProvider::Custom, "https://api.example.test/v1", "", true),
+            (LlmProvider::Ollama, "http://localhost:11434/v1", "", false),
+            (
+                LlmProvider::Ollama,
+                "http://192.168.1.50:11434/v1",
+                "",
+                true,
+            ),
+            (
+                LlmProvider::Custom,
+                "http://localhost.evil.com/v1",
+                "",
+                true,
+            ),
+            (
+                LlmProvider::Custom,
+                "http://127.0.0.1.evil.com/v1",
+                "",
+                true,
+            ),
+            (
+                LlmProvider::Custom,
+                "http://user:pass@127.0.0.1:1234/v1",
+                "",
+                false,
+            ),
+            (LlmProvider::Custom, "http://127.0.0.2:9999/v1", "", false),
+            (LlmProvider::Custom, "http://128.0.0.1/v1", "", true),
+            (LlmProvider::Custom, "http://[::1]:11434/v1", "", false),
+            (
+                LlmProvider::Custom,
+                "https://[0:0:0:0:0:0:0:1]/v1",
+                "",
+                false,
+            ),
+            (LlmProvider::Custom, "http://[::1].evil.com/v1", "", true),
+            (LlmProvider::Custom, "http://[::1]evil/v1", "", true),
+            (LlmProvider::Custom, "http://localhost:abc/v1", "", true),
+            (LlmProvider::Custom, "not-a-url", "", true),
+            (LlmProvider::Custom, "http://LOCALHOST:8000/v1", "", false),
+        ];
+        for (provider, base_url, api_key, esperado) in casos {
+            assert_eq!(
+                sends_diff_off_device(&provider, base_url, api_key),
+                esperado,
+                "{provider:?} {base_url:?} key={api_key:?}"
+            );
+        }
+    }
+
+    // AUD-021: config.json antiguos sin max_tokens cargan con el default 512.
+    #[test]
+    fn app_config_without_max_tokens_uses_512() {
+        let mut valor = serde_json::to_value(AppConfig::default()).unwrap();
+        valor.as_object_mut().unwrap().remove("max_tokens");
+        let cfg: AppConfig = serde_json::from_value(valor).expect("deser config antigua");
+        assert_eq!(cfg.max_tokens, 512);
     }
 
     #[test]

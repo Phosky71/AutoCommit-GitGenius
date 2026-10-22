@@ -58,6 +58,7 @@ api.listen('commit-status', ev => {
 });
 
 api.listen('commit-error', ev => dom.toast('Commit error: ' + ev.payload, 'error', 6000));
+api.listen('ai-secret-guard', ev => dom.toast('AI paused: ' + ev.payload, 'error', 10000));
 
 async function init() {
     applyTheme(document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light');

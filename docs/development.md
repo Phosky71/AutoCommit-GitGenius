@@ -19,11 +19,26 @@ El instalador resultante se genera en `src-tauri/target/release/bundle/`.
 
 ## Release
 
-1. Bump de versión en **dos sitios**: `package.json` y `src-tauri/tauri.conf.json` (deben coincidir; son la fuente del nombre de los binarios).
-2. `git tag vX.Y.Z && git push origin vX.Y.Z`.
-3. GitHub Actions (`.github/workflows/release.yml`, `tauri-apps/tauri-action`) construye automáticamente Windows (NSIS + MSI), macOS (dmg + app.tar.gz, Apple Silicon) y Linux (AppImage/deb/rpm) y publica el release.
+La rama `fix/v1.1.3` contiene los cierres de auditoría, pero **no se ha hecho bump**: `package.json` y `src-tauri/tauri.conf.json` siguen en `1.1.2` y el release publicado sigue siendo v1.1.2.
+
+1. Revisar y fusionar el PR de `fix/v1.1.3` en `master`. No taggear directamente desde la rama de trabajo.
+2. Bump de versión en **dos sitios**: `package.json` y `src-tauri/tauri.conf.json` (deben coincidir; son la fuente del nombre de los binarios). Ejecutar `node scripts/validate-versions.cjs` si está disponible en el árbol.
+3. `git tag vX.Y.Z && git push origin vX.Y.Z`.
+4. GitHub Actions (`.github/workflows/release.yml`, `tauri-apps/tauri-action`) construye automáticamente Windows (NSIS + MSI), macOS (dmg + app.tar.gz, Apple Silicon) y Linux (AppImage/deb/rpm) y publica el release.
 
 > Lección de v1.0.7: si el tag se crea sin subir la versión en `tauri.conf.json`, los binarios quedan con nombre desfasado respecto al tag. Verificar el bump antes de taggear.
+
+## Verificación antes de commit o PR
+
+```bash
+cargo fmt --check
+cargo clippy --all-targets --locked -- -D warnings
+cargo test --locked
+```
+
+La suite actual tiene **117 tests** (incluye flujos reales con repositorios temporales para push, dry run, worktrees, CSV y secretos, además de envío off-device y escaneo de secretos). En frontend, `node --check` sobre `frontend/js/*.js` detecta errores de sintaxis; la comprobación visual se hace con `npm run dev` y el banner de bridge ausente es el comportamiento esperado si se abre la UI sin Tauri.
+
+> Los tests no deben usar credenciales reales. Usa valores sintéticos y repositorios temporales.
 
 `.gitea/workflows/runner-test.yml` es solo un smoke test del runner de Gitea Actions del servidor; el pipeline real de releases es GitHub Actions.
 
@@ -60,7 +75,7 @@ AutoCommit-GitGenius/
 
 - Mensajes de commit según **Conventional Commits** (la app exige ese formato al LLM en su propio prompt, `llm.rs::SYSTEM_PROMPT`).
 - Documentación interna del proyecto en **español** (`docs/`, TODOLIST). El README es bilingüe (EN/ES) por ser proyecto público open source.
-- Tests: suite Rust en `src-tauri` (`cargo test --locked`, 90 tests); la UI se verifica manualmente con `npm run dev` y dry run.
+- Tests: suite Rust en `src-tauri` (`cargo test --locked`, 117 tests); la UI se verifica manualmente con `npm run dev` y dry run.
 - Config local de desarrollo: la app crea/lee `%APPDATA%\auto-commit-app\config.json` — al probar conviene revisar ese archivo si algo no persiste como se espera.
 
 ## Rama y flujo

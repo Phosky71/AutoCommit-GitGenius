@@ -7,6 +7,10 @@
     <link rel="stylesheet" href="style.css">
 </head>
 <body>
+<div id="tauri-bridge-warning" role="alert"
+     style="display:none; background:#7c2d12; color:#fff; padding:10px 14px; font:14px system-ui; text-align:center;">
+    Desktop bridge unavailable. This UI is running without the Tauri backend; start the desktop app to use AutoCommit.
+</div>
 <div id="app">
 
     <aside class="sidebar">
@@ -121,6 +125,11 @@
                                     <option value="together">Together</option>
                                     <option value="open_router">OpenRouter</option>
                                 </select>
+                                <div id="cloud-privacy-warning" class="form-hint"
+                                     style="display:none; color:#d97706; margin-top:var(--space-2);">
+                                    Remote or keyed provider: the diff could be sent off-device.
+                                    Diffs with likely secrets are blocked locally and never sent.
+                                </div>
                             </div>
                             <div class="form-group">
                                 <label class="form-label" for="cfg-base-url">Base URL</label>
@@ -130,6 +139,12 @@
                             <div class="form-group">
                                 <label class="form-label" for="cfg-model">Model name</label>
                                 <input id="cfg-model" class="form-input" type="text" placeholder="e.g. gpt-4o-mini">
+                            </div>
+                            <div class="form-group">
+                                <label class="form-label" for="cfg-max-tokens">Max tokens</label>
+                                <input id="cfg-max-tokens" class="form-input" type="number"
+                                       min="64" max="4096" step="1" value="512">
+                                <p class="form-hint">Output limit between 64 and 4096 tokens</p>
                             </div>
                             <div class="form-group">
                                 <label class="form-label" for="cfg-api-key">API Key</label>

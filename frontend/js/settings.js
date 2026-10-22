@@ -4,9 +4,85 @@ import * as dom from './dom.js';
 let smartMode = 'smart';
 export let humanInTheLoop = true;
 
+// AUD-022: mismos valores que las variantes cloud de LlmProvider.
+const CLOUD_PROVIDERS = new Set([
+    'open_ai', 'groq', 'gemini', 'anthropic', 'mistral', 'together', 'open_router',
+]);
+
+// AUD-039: misma decisión que el backend. No basta el enum: Custom puede
+// apuntar a un host remoto y cualquier proveedor puede llevar API key.
+function hostFromBaseUrl(baseUrl) {
+    if (typeof baseUrl !== 'string') return null;
+    const schemeEnd = baseUrl.indexOf('://');
+    if (schemeEnd <= 0) return null;
+    const scheme = baseUrl.slice(0, schemeEnd).toLowerCase();
+    if (scheme !== 'http' && scheme !== 'https') return null;
+
+    const rest = baseUrl.slice(schemeEnd + 3);
+    let authorityEnd = rest.length;
+    for (const marker of ['/', '?', '#']) {
+        const pos = rest.indexOf(marker);
+        if (pos >= 0 && pos < authorityEnd) authorityEnd = pos;
+    }
+    let authority = rest.slice(0, authorityEnd);
+    if (!authority || /[\s\\]/.test(authority)) return null;
+
+    const at = authority.lastIndexOf('@');
+    if (at >= 0) authority = authority.slice(at + 1);
+    if (!authority) return null;
+
+    if (authority.startsWith('[')) {
+        const close = authority.indexOf(']');
+        if (close < 0) return null;
+        const after = authority.slice(close + 1);
+        if (after) {
+            if (!after.startsWith(':')) return null;
+            const port = after.slice(1);
+            if (!port || ![...port].every(c => c >= '0' && c <= '9')) return null;
+        }
+        return authority.slice(1, close).toLowerCase();
+    }
+
+    const colon = authority.lastIndexOf(':');
+    if (colon >= 0 && authority.indexOf(':') === colon) {
+        const port = authority.slice(colon + 1);
+        if (port && [...port].every(c => c >= '0' && c <= '9')) {
+            authority = authority.slice(0, colon);
+        }
+    }
+    return authority.toLowerCase();
+}
+
+function isLoopbackHost(host) {
+    if (!host) return false;
+    if (host === 'localhost' || host === '::1' || host === '0:0:0:0:0:0:0:1') return true;
+    const parts = host.split('.');
+    return parts.length === 4
+        && parts.every(p => p.length > 0 && p.length <= 3
+            && [...p].every(c => c >= '0' && c <= '9') && Number(p) <= 255)
+        && parts[0] === '127';
+}
+
+export function sendsDiffOffDevice(provider, baseUrl, apiKey) {
+    return CLOUD_PROVIDERS.has(provider)
+        || (typeof apiKey === 'string' && apiKey.trim() !== '')
+        || !isLoopbackHost(hostFromBaseUrl(baseUrl));
+}
+
+function updateCloudWarning() {
+    const warning = document.getElementById('cloud-privacy-warning');
+    if (!warning) return;
+    const provider = document.getElementById('cfg-provider').value;
+    const baseUrl = document.getElementById('cfg-base-url')?.value || '';
+    const apiKey = document.getElementById('cfg-api-key')?.value || '';
+    warning.style.display = sendsDiffOffDevice(provider, baseUrl, apiKey) ? '' : 'none';
+}
+
 export async function initSettings() {
     document.getElementById('btn-save-settings').addEventListener('click', saveSettings);
     document.getElementById('cfg-provider').addEventListener('change', onProviderChange);
+    ['cfg-base-url', 'cfg-api-key'].forEach(id =>
+        document.getElementById(id).addEventListener('input', updateCloudWarning));
     document.getElementById('btn-toggle-apikey').addEventListener('click', toggleApiKeyVisibility);
     document.getElementById('btn-test').addEventListener('click', testConnection);
 
@@ -56,6 +132,7 @@ async function loadSettings() {
         document.getElementById('cfg-base-url').value = cfg.llm_base_url || '';
         document.getElementById('cfg-model').value = cfg.llm_model_name || '';
         document.getElementById('cfg-threshold').value = cfg.smart_threshold_lines || 10;
+        document.getElementById('cfg-max-tokens').value = cfg.max_tokens || 512;
 
         // FIX 1: Cargar Git Token
         document.getElementById('cfg-git-token').value = cfg.git_token || '';
@@ -64,11 +141,8 @@ async function loadSettings() {
         const hitlEl = document.getElementById('cfg-human-in-the-loop');
         if (hitlEl) hitlEl.checked = humanInTheLoop;
 
-        // const maskedKey = await api.getMaskedApiKey();
-        // if (maskedKey && maskedKey !== 'sk-...') {
-        //     document.getElementById('cfg-api-key').placeholder = maskedKey;
-        // }
         document.getElementById('cfg-api-key').value = cfg.llm_api_key || '';
+        updateCloudWarning();
 
         setSmartMode(cfg.smart_mode || 'smart');
     } catch (e) { console.error('loadSettings', e); }
@@ -80,6 +154,8 @@ async function saveSettings() {
 
     try {
         const apiKey = document.getElementById('cfg-api-key').value.trim();
+        const parsedMaxTokens = parseInt(document.getElementById('cfg-max-tokens').value, 10);
+        const maxTokens = Math.min(4096, Math.max(64, parsedMaxTokens || 512));
         humanInTheLoop = document.getElementById('cfg-human-in-the-loop').checked;
 
         // FIX AUD-010: enviar solo los campos de ajustes generales; el backend
@@ -88,6 +164,7 @@ async function saveSettings() {
             provider: document.getElementById('cfg-provider').value,
             llm_base_url: document.getElementById('cfg-base-url').value.trim(),
             llm_model_name: document.getElementById('cfg-model').value.trim(),
+            max_tokens: maxTokens,
 
             // api_key vacía → null: el backend conserva la clave guardada
             llm_api_key: apiKey || null,
@@ -112,10 +189,12 @@ async function saveSettings() {
 
 async function onProviderChange() {
     const provider = document.getElementById('cfg-provider').value;
+    updateCloudWarning();
     try {
         const [baseUrl, model] = await api.getProviderDefaults(provider);
         document.getElementById('cfg-base-url').value = baseUrl;
         document.getElementById('cfg-model').value = model;
+        updateCloudWarning();
     } catch (e) { }
 }
 

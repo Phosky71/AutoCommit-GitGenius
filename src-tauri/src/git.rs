@@ -204,6 +204,32 @@ mod tests {
             assert!(!super::is_valid_ref_name(invalido), "{:?}", invalido);
         }
     }
+
+    // AUD-022: el generador de mensajes no llama a la red si hay secretos.
+    #[tokio::test]
+    async fn aud022_llm_commit_message_usa_fallback_sin_red() {
+        let stats = super::DiffStats {
+            files_changed: 1,
+            insertions: 1,
+            deletions: 0,
+            is_significant: true,
+            is_too_large: false,
+            estimated_tokens: 10,
+        };
+        let (mensaje, used_llm) = super::llm_commit_message(
+            &crate::config::LlmProvider::OpenAi,
+            "http://127.0.0.1:9/v1",
+            "test-model",
+            "st-fake-api-key",
+            512,
+            "+api_key = abcdefghijklmnop\n",
+            &stats,
+        )
+        .await;
+        assert!(!used_llm);
+        assert!(!mensaje.contains("abcdefghijklmnop"), "{mensaje}");
+        assert!(mensaje.starts_with("feat: add new code"), "{mensaje}");
+    }
 }
 
 // ---------- DIFF STATS (privado al módulo) ----------
@@ -271,9 +297,19 @@ pub async fn llm_commit_message(
     base_url: &str,
     model: &str,
     api_key: &str,
+    max_tokens: u32,
     diff_content: &str,
     stats: &DiffStats,
 ) -> (String, bool) {
+    // AUD-022/AUD-039: si el diff va a salir del equipo (API key o endpoint
+    // remoto, incluido Custom), y contiene secretos verosímiles, no se llama
+    // al LLM; el mensaje heurístico es seguro y local.
+    if crate::config::sends_diff_off_device(provider, base_url, api_key)
+        && !crate::llm::scan_diff_for_secrets(diff_content).is_empty()
+    {
+        return (generate_fallback_message(stats), false);
+    }
+
     let max_diff = if provider.requires_api_key() {
         16_000
     } else {
@@ -292,7 +328,7 @@ pub async fn llm_commit_message(
         "Generate a commit message for these changes:\n\n{}",
         diff_text
     );
-    match call_llm(provider, base_url, model, api_key, &prompt).await {
+    match call_llm(provider, base_url, model, api_key, max_tokens, &prompt).await {
         Ok(msg) => (msg, true),
         Err(_) => (generate_fallback_message(stats), false),
     }
@@ -392,6 +428,23 @@ fn es_fin_de_url(b: u8) -> bool {
 
 // ---------- CORE COMMIT LOGIC ----------
 
+/// AUD-035: rama actual (detached HEAD devuelve "HEAD"), para no empujar una
+/// rama distinta de la configurada.
+pub async fn current_branch_name(path: &str) -> Result<String> {
+    let out = run_git(
+        path,
+        ["rev-parse", "--abbrev-ref", "HEAD"],
+        &[],
+        GIT_DEFAULT_TIMEOUT,
+    )
+    .await
+    .map_err(|e| format!("Git branch error: {e}"))?;
+    if !out.status.success() {
+        return Err(format!("Git branch failed with exit code {}", out.status));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
 #[allow(clippy::too_many_arguments)]
 pub async fn run_commit_internal(
     path: &str,
@@ -399,6 +452,7 @@ pub async fn run_commit_internal(
     base_url: &str,
     model: &str,
     api_key: &str,
+    max_tokens: u32,
     smart_mode: &SmartMode,
     smart_threshold_lines: u64,
     push_enabled: bool,
@@ -455,7 +509,10 @@ pub async fn run_commit_internal(
     }
 
     // 2. Diff (FIX: Manejo del Dry Run para detectar cambios staged + unstaged)
-    let diff_args: Vec<&str> = if dry_run {
+    let mut temp_index: Option<std::path::PathBuf> = None;
+    let diff_args: Vec<&str>;
+    let diff_envs: Vec<(String, String)>;
+    if dry_run {
         // Comprobamos si HEAD existe (si no es el primer commit del repo)
         let has_head = run_git(
             path,
@@ -468,17 +525,56 @@ pub async fn run_commit_internal(
         .unwrap_or(false);
 
         if has_head {
-            vec!["diff", "HEAD"]
+            diff_args = vec!["diff", "HEAD"];
+            diff_envs = Vec::new();
         } else {
-            vec!["diff"]
+            // AUD-017: sin HEAD, `git diff` no muestra los ficheros sin
+            // trackear. Se prepara un índice TEMPORAL (nunca el real) y se
+            // compara contra él para que el dry run vea también los untracked.
+            let temp = std::env::temp_dir().join(format!(
+                "auto-commit-dry-index-{}-{}.tmp",
+                now_unix(),
+                std::process::id()
+            ));
+            let real_index = std::path::Path::new(path).join(".git").join("index");
+            if let Ok(bytes) = std::fs::read(real_index) {
+                let _ = std::fs::write(&temp, bytes);
+            }
+            let temp_text = temp.to_string_lossy().to_string();
+            let envs = [("GIT_INDEX_FILE", temp_text.as_str())];
+            match run_git(path, ["add", "."], &envs, GIT_DEFAULT_TIMEOUT).await {
+                Ok(out) if out.status.success() => {}
+                Ok(out) => {
+                    let _ = std::fs::remove_file(&temp);
+                    return Err(format!(
+                        "Git add (dry run) failed with exit code {}: {}",
+                        out.status,
+                        stderr_resumen(&out, git_token)
+                    ));
+                }
+                Err(e) => {
+                    let _ = std::fs::remove_file(&temp);
+                    return Err(format!("Git add (dry run) error: {e}"));
+                }
+            }
+            temp_index = Some(temp);
+            diff_args = vec!["diff", "--cached"];
+            diff_envs = vec![("GIT_INDEX_FILE".to_string(), temp_text)];
         }
     } else {
-        vec!["diff", "--cached"]
-    };
+        diff_args = vec!["diff", "--cached"];
+        diff_envs = Vec::new();
+    }
 
-    let diff_out = run_git(path, diff_args, &[], GIT_DEFAULT_TIMEOUT)
-        .await
-        .map_err(|e| format!("Git diff error: {e}"))?;
+    let env_refs: Vec<(&str, &str)> = diff_envs
+        .iter()
+        .map(|(k, v)| (k.as_str(), v.as_str()))
+        .collect();
+    let diff_result = run_git(path, diff_args, &env_refs, GIT_DEFAULT_TIMEOUT).await;
+    if let Some(temp) = &temp_index {
+        let _ = std::fs::remove_file(temp);
+    }
+    let diff_out = diff_result.map_err(|e| format!("Git diff error: {e}"))?;
 
     let diff_content = String::from_utf8_lossy(&diff_out.stdout);
 
@@ -509,14 +605,31 @@ pub async fn run_commit_internal(
             SmartMode::Never => (generate_fallback_message(&stats), false),
             SmartMode::Smart => {
                 if stats.is_significant {
-                    llm_commit_message(provider, base_url, model, api_key, &diff_content, &stats)
-                        .await
+                    llm_commit_message(
+                        provider,
+                        base_url,
+                        model,
+                        api_key,
+                        max_tokens,
+                        &diff_content,
+                        &stats,
+                    )
+                    .await
                 } else {
                     (generate_fallback_message(&stats), false)
                 }
             }
             SmartMode::Always => {
-                llm_commit_message(provider, base_url, model, api_key, &diff_content, &stats).await
+                llm_commit_message(
+                    provider,
+                    base_url,
+                    model,
+                    api_key,
+                    max_tokens,
+                    &diff_content,
+                    &stats,
+                )
+                .await
             }
         }
     };
@@ -657,6 +770,20 @@ pub async fn run_commit_internal(
             clean_message = format!(
                 "{} (⚠️ Push skipped: invalid remote or branch name)",
                 clean_message
+            );
+        } else if !current_branch_name(path)
+            .await
+            .map(|b| b == push_branch)
+            .unwrap_or(false)
+        {
+            // AUD-035: el push va por `push_branch`; si no es la rama actual,
+            // git empujaría otra cosa (o fallaría). No se empuja.
+            let actual = current_branch_name(path)
+                .await
+                .unwrap_or_else(|_| "(unknown)".to_string());
+            clean_message = format!(
+                "{} (⚠️ Push skipped: current branch '{}' does not match configured push branch '{}')",
+                clean_message, actual, push_branch
             );
         } else if !crate::git::supports_git_config_env().await {
             clean_message = format!(

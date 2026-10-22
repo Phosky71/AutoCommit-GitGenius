@@ -1,5 +1,41 @@
-export const invoke = (cmd, args) => window.__TAURI__?.core?.invoke(cmd, args) ?? Promise.resolve(null);
-export const listen = (ev, cb)   => window.__TAURI__?.event?.listen(ev, cb)   ?? (() => {});
+// AUD-029: sin el bridge de Tauri, fallar de forma visible en vez de devolver
+// null (que ocultaba errores). El aviso permite seguir usando `npm run dev`
+// como vista previa del frontend.
+let bridgeWarningScheduled = false;
+
+function showBridgeWarning() {
+    if (bridgeWarningScheduled) return;
+    bridgeWarningScheduled = true;
+    const reveal = () => {
+        const warning = document.getElementById('tauri-bridge-warning');
+        if (warning) warning.style.display = 'block';
+    };
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', reveal, { once: true });
+    } else {
+        reveal();
+    }
+}
+
+export const hasTauriBridge = () => typeof window.__TAURI__?.core?.invoke === 'function';
+
+export const invoke = (cmd, args) => {
+    const core = window.__TAURI__?.core;
+    if (typeof core?.invoke !== 'function') {
+        showBridgeWarning();
+        return Promise.reject(new Error('Tauri bridge unavailable — start the desktop app.'));
+    }
+    return core.invoke(cmd, args);
+};
+
+export const listen = (ev, cb) => {
+    const event = window.__TAURI__?.event;
+    if (typeof event?.listen !== 'function') {
+        showBridgeWarning();
+        return () => {};
+    }
+    return event.listen(ev, cb);
+};
 
 export const loadConfig = () => invoke('load_config_from_file');
 // @deprecated usar saveSettings(): save_config sobrescribe el AppConfig íntegro,
@@ -9,7 +45,6 @@ export const saveConfig = (config) => invoke('save_config', { config });
 export const saveSettings = (args) => invoke('save_settings', args);
 export const getConfig = () => invoke('get_config');
 export const getProviderDefaults = (provider) => invoke('get_provider_defaults', { provider });
-export const getMaskedApiKey = () => invoke('get_masked_api_key');
 export const testConnection = (args) => invoke('test_connection', args);
 
 export const getRepos = () => invoke('get_repos');

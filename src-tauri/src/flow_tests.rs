@@ -19,6 +19,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use crate::commands::{
     cancel_pending, confirm_commit, export_history_csv, get_config, run_commit, save_settings,
+    validate_repo_path,
 };
 use crate::config::{
     clear_config_path_override, set_config_path_override, set_pending_approval, AppState,
@@ -403,6 +404,7 @@ async fn el_timer_y_la_ejecucion_manual_no_producen_commits_duplicados() {
             "",
             "",
             "",
+            512,
             &SmartMode::Never,
             10,
             false,
@@ -940,6 +942,7 @@ async fn save_settings_no_sobrescribe_el_estado_del_timer() {
         Some("http://localhost:11434/v1".into()),
         Some("llama3.2".into()),
         None, // llm_api_key: None = conservar la clave guardada
+        Some(1024),
         Some(SmartMode::Always),
         Some(15),
         Some(true),
@@ -956,6 +959,7 @@ async fn save_settings_no_sobrescribe_el_estado_del_timer() {
         assert_eq!(c.provider, LlmProvider::Ollama);
         assert_eq!(c.llm_base_url, "http://localhost:11434/v1");
         assert_eq!(c.llm_model_name, "llama3.2");
+        assert_eq!(c.max_tokens, 1024, "max_tokens se guarda");
         assert_eq!(c.smart_mode, SmartMode::Always);
         assert_eq!(c.smart_threshold_lines, 15);
         assert!(c.human_in_the_loop);
@@ -1001,6 +1005,23 @@ async fn save_settings_no_sobrescribe_el_estado_del_timer() {
         !json.contains("\"provider\": \"lm_studio\""),
         "el provider debe haberse actualizado en el persistido"
     );
+
+    // AUD-021: el backend rechaza max_tokens fuera de 64..=4096.
+    let invalido = save_settings(
+        None,
+        None,
+        None,
+        None,
+        Some(10),
+        None,
+        None,
+        None,
+        None,
+        None,
+        state.clone(),
+    )
+    .await;
+    assert!(invalido.is_err(), "max_tokens=10 debe rechazarse");
 
     clear_config_path_override();
 }
@@ -1633,8 +1654,9 @@ async fn push_con_credenciales_previas_no_filtran_el_token_en_los_mensajes() {
 
     // (a) Remoto https con credenciales PREVIAS (usuario@) apuntando a un
     // puerto cerrado: el push falla, pero ninguna parte del resultado ni del
-    // historial debe contener el token ni la URL (el token viaja por
-    // GIT_CONFIG_* y el push usa el nombre del remoto, nunca la URL en argv).
+    // historial debe contener el token ni una URL CON credenciales (el token
+    // viaja por GIT_CONFIG_* y el push usa el nombre del remoto, nunca la URL
+    // en argv). La causa de git puede citar la URL ya saneada.
     // BUG AUD-006: con credenciales previas, confirm_commit producía
     // "https://token@usuario@host/..." malformada.
     let remoto_mal = "https://usuario@127.0.0.1:9/no/acceso.git";
@@ -1671,8 +1693,8 @@ async fn push_con_credenciales_previas_no_filtran_el_token_en_los_mensajes() {
             texto
         );
         assert!(
-            !texto.contains("127.0.0.1:9"),
-            "ningún mensaje debe contener la URL con token: {}",
+            !texto.contains("usuario@") && !texto.contains("usuario:"),
+            "ningún mensaje debe contener la URL con credenciales: {}",
             texto
         );
     }
@@ -1715,6 +1737,356 @@ async fn push_con_credenciales_previas_no_filtran_el_token_en_los_mensajes() {
     );
 
     clear_config_path_override();
+}
+
+// ---------- 8b. AUD-018: push de confirm_commit con causa y redacción ----------
+
+#[tokio::test]
+async fn el_stderr_del_push_de_confirm_commit_incluye_causa_y_redacta() {
+    let _lock = test_lock().await;
+    let fx = fixture("aud018-confirm-push", false, 0, 30);
+    let repo = fx.repo.clone();
+    let repo_path = fx.repo_path();
+    let token = "st-test-token-31337";
+
+    tok_fake_token(&fx, token);
+
+    // Remoto local (bare) con un pre-receive que rechaza y escribe una causa
+    // reconocible. El mensaje del token y la URL con credenciales son
+    // sintéticos: el test exige que el mensaje los redacte.
+    let remoto_bare = fx.tmp.path().join("remoto-rechazo.git");
+    fs::create_dir_all(&remoto_bare).unwrap();
+    git_ok(&remoto_bare, &["init", "--bare", "-q"]);
+    let hooks = remoto_bare.join("hooks");
+    fs::create_dir_all(&hooks).unwrap();
+    fs::write(
+        hooks.join("pre-receive"),
+        "#!/bin/sh\n\
+         echo \"rechazo AUD-018: token=st-test-token-31337 https://usuario:st-test-token-31337@example.test/r.git\" >&2\n\
+         exit 1\n",
+    )
+    .unwrap();
+    git_ok(
+        &repo,
+        &["remote", "add", "origin", &remoto_bare.to_string_lossy()],
+    );
+
+    fs::write(repo.join("archivo.txt"), "cambio push rechazado\n").unwrap();
+    let resultado = confirm_commit(
+        repo_path.clone(),
+        "feat: push rechazado".into(),
+        true,
+        false,
+        None,
+        fx.state(),
+    )
+    .await
+    .expect("confirm_commit no debe fallar por el rechazo del push");
+
+    assert_eq!(commit_count(&repo), 2, "el commit local existe");
+    assert!(
+        resultado.message.contains("Push failed"),
+        "debe reportar el fallo del push: {}",
+        resultado.message
+    );
+    assert!(
+        resultado.message.contains("rechazo AUD-018"),
+        "debe incluir la causa real del hook: {}",
+        resultado.message
+    );
+    assert!(
+        !resultado.message.contains(token),
+        "nunca debe incluir el token: {}",
+        resultado.message
+    );
+    assert!(
+        !resultado.message.contains("usuario:") && !resultado.message.contains("usuario@"),
+        "nunca debe incluir la URL con credenciales: {}",
+        resultado.message
+    );
+
+    clear_config_path_override();
+}
+
+// ---------- 8c. AUD-035: no empujar una rama distinta ----------
+
+#[tokio::test]
+async fn aud035_no_empuja_si_la_rama_actual_no_es_la_configurada() {
+    let _lock = test_lock().await;
+    let fx = fixture("aud035", false, 0, 30);
+    let repo = fx.repo.clone();
+    let repo_path = fx.repo_path();
+
+    tok_fake_token(&fx, "st-test-token-aud035");
+
+    let remoto = fx.tmp.path().join("remoto.git");
+    fs::create_dir_all(&remoto).unwrap();
+    git_ok(&remoto, &["init", "--bare", "-q"]);
+    git_ok(
+        &repo,
+        &["remote", "add", "origin", &remoto.to_string_lossy()],
+    );
+
+    // El repo está en `otra`, pero la configuración pide empujar `main`.
+    git_ok(&repo, &["switch", "-c", "otra"]);
+    fs::write(repo.join("rama.txt"), "trabajo en otra rama\n").unwrap();
+
+    let resultado = confirm_commit(
+        repo_path.clone(),
+        "feat: trabajo en otra rama".into(),
+        true,
+        false,
+        Some("v-aud035-local".into()),
+        fx.state(),
+    )
+    .await
+    .expect("confirm_commit no debe fallar por el desajuste de rama");
+
+    assert_eq!(commit_count(&repo), 2, "el commit local sí se crea");
+    assert!(
+        resultado.message.contains("Push skipped"),
+        "debe avisar que no se empujó: {}",
+        resultado.message
+    );
+    assert!(
+        resultado.message.contains("tag"),
+        "debe avisar que el push del tag también se omite: {}",
+        resultado.message
+    );
+    assert!(
+        resultado.message.contains("otra") && resultado.message.contains("main"),
+        "debe indicar rama actual y configurada: {}",
+        resultado.message
+    );
+    assert!(
+        mensaje_de_historial(&fx, &repo_path).contains("Push skipped"),
+        "el aviso debe quedar en el historial"
+    );
+    assert!(
+        git_ok(&repo, &["tag", "--list"]).contains("v-aud035-local"),
+        "el tag local debe existir aunque no se empuje"
+    );
+    assert_eq!(
+        git_ok(&remoto, &["branch", "--format=%(refname:short)"]).trim(),
+        "",
+        "el remoto no debe recibir ninguna rama"
+    );
+    assert_eq!(
+        git_ok(&remoto, &["tag", "--list"]).trim(),
+        "",
+        "el remoto no debe recibir el tag"
+    );
+
+    clear_config_path_override();
+}
+
+#[tokio::test]
+async fn aud035_tag_local_y_push_omitido_con_head_desacoplado() {
+    let _lock = test_lock().await;
+    let fx = fixture("aud035-detached", false, 0, 30);
+    let repo = fx.repo.clone();
+    let repo_path = fx.repo_path();
+
+    tok_fake_token(&fx, "st-test-token-aud035-detached");
+
+    let remoto = fx.tmp.path().join("remoto.git");
+    fs::create_dir_all(&remoto).unwrap();
+    git_ok(&remoto, &["init", "--bare", "-q"]);
+    git_ok(
+        &repo,
+        &["remote", "add", "origin", &remoto.to_string_lossy()],
+    );
+    git_ok(&repo, &["switch", "--detach", "HEAD"]);
+    fs::write(repo.join("detached.txt"), "trabajo detached\n").unwrap();
+
+    let resultado = confirm_commit(
+        repo_path.clone(),
+        "feat: trabajo detached".into(),
+        true,
+        false,
+        Some("v-aud035-detached".into()),
+        fx.state(),
+    )
+    .await
+    .expect("confirm_commit no debe fallar en detached");
+
+    assert_eq!(commit_count(&repo), 2, "el commit local sí se crea");
+    assert!(
+        resultado.message.contains("Push skipped"),
+        "debe avisar que no se empujó: {}",
+        resultado.message
+    );
+    assert!(
+        resultado.message.contains("HEAD") && resultado.message.contains("main"),
+        "debe indicar HEAD desacoplado y la rama configurada: {}",
+        resultado.message
+    );
+    assert!(
+        git_ok(&repo, &["tag", "--list"]).contains("v-aud035-detached"),
+        "el tag local debe existir en detached"
+    );
+    assert_eq!(
+        git_ok(&remoto, &["branch", "--format=%(refname:short)"]).trim(),
+        "",
+        "el remoto no debe recibir ninguna rama"
+    );
+
+    clear_config_path_override();
+}
+
+#[tokio::test]
+async fn aud035_tag_local_en_repositorio_sin_commits_previos() {
+    let _lock = test_lock().await;
+    let tmp = TempDir::new("aud035-empty");
+    let repo = tmp.path().join("repo");
+    fs::create_dir_all(&repo).unwrap();
+    git_ok(&repo, &["init", "-q"]);
+    git_ok(&repo, &["config", "user.email", "flow-tests@example.com"]);
+    git_ok(&repo, &["config", "user.name", "AutoCommit Flow Tests"]);
+    git_ok(&repo, &["config", "commit.gpgsign", "false"]);
+
+    let config_path = tmp.path().join("config").join("config.json");
+    set_config_path_override(config_path).expect("override de ruta de config");
+    let app = tauri::test::mock_app();
+    app.manage(AppState::default());
+    {
+        let state = app.state::<AppState>();
+        let mut c = state.config.lock().unwrap();
+        c.smart_mode = SmartMode::Never;
+        c.provider = LlmProvider::LmStudio;
+        c.push_enabled = false;
+        c.repos.push(repo_entry(&repo.to_string_lossy(), 30, 0));
+    }
+    fs::write(repo.join("first.txt"), "primer commit\n").unwrap();
+
+    let resultado = confirm_commit(
+        repo.to_string_lossy().to_string(),
+        "feat: primer commit".into(),
+        false,
+        false,
+        Some("v-aud035-first".into()),
+        app.state::<AppState>(),
+    )
+    .await
+    .expect("confirm_commit debe crear el primer commit");
+
+    assert_eq!(commit_count(&repo), 1, "debe existir el primer commit");
+    assert!(
+        git_ok(&repo, &["tag", "--list"]).contains("v-aud035-first"),
+        "el tag local debe crearse en el primer commit"
+    );
+    assert!(
+        !resultado.message.contains("No staged changes"),
+        "no debe confundir un repo sin commits con un diff vacío: {}",
+        resultado.message
+    );
+
+    clear_config_path_override();
+}
+
+// ---------- 8e. AUD-030: worktrees y repos bare ----------
+
+#[tokio::test]
+async fn aud030_validate_acepta_worktree_y_bare() {
+    let _lock = test_lock().await;
+    let tmp = TempDir::new("aud030");
+    let repo = tmp.path().join("repo");
+    init_repo(&repo);
+    assert!(
+        validate_repo_path(repo.to_string_lossy().to_string())
+            .await
+            .expect("validate repo normal"),
+        "un repo con .git directorio debe ser válido"
+    );
+
+    let worktree = tmp.path().join("worktree");
+    git_ok(
+        &repo,
+        &[
+            "worktree",
+            "add",
+            &worktree.to_string_lossy(),
+            "-b",
+            "wt-aud030",
+        ],
+    );
+    assert!(worktree.join(".git").is_file(), "worktree usa .git archivo");
+    assert!(
+        validate_repo_path(worktree.to_string_lossy().to_string())
+            .await
+            .expect("validate worktree"),
+        "un worktree con .git archivo debe ser válido"
+    );
+
+    let bare = tmp.path().join("bare.git");
+    fs::create_dir_all(&bare).unwrap();
+    git_ok(&bare, &["init", "--bare", "-q"]);
+    assert!(
+        validate_repo_path(bare.to_string_lossy().to_string())
+            .await
+            .expect("validate bare"),
+        "un repo bare debe ser válido"
+    );
+
+    let no_repo = tmp.path().join("no-repo");
+    fs::create_dir_all(&no_repo).unwrap();
+    assert!(
+        !validate_repo_path(no_repo.to_string_lossy().to_string())
+            .await
+            .expect("validate no-repo"),
+        "un directorio normal no debe ser válido"
+    );
+}
+
+// ---------- 8d. AUD-017: dry run sin HEAD incluye untracked ----------
+
+#[tokio::test]
+async fn aud017_dry_run_sin_head_incluye_untracked() {
+    let _lock = test_lock().await;
+    let tmp = TempDir::new("aud017");
+    let repo = tmp.path().join("repo");
+    fs::create_dir_all(&repo).unwrap();
+    git_ok(&repo, &["init", "-q"]);
+    fs::write(repo.join("nuevo.txt"), "contenido sin trackear\n").unwrap();
+    let repo_path = repo.to_string_lossy().to_string();
+
+    let resultado = run_commit_internal(
+        &repo_path,
+        &LlmProvider::LmStudio,
+        "",
+        "",
+        "",
+        512,
+        &SmartMode::Never,
+        10,
+        false,
+        "origin",
+        "main",
+        "",
+        0,
+        0,
+        true, // dry_run
+        false,
+        "",
+    )
+    .await
+    .expect("dry run sin HEAD");
+
+    assert!(
+        resultado.message.starts_with("[DRY RUN]"),
+        "el untracked debe generar un diff: {}",
+        resultado.message
+    );
+    assert_eq!(
+        resultado.diff_stats.expect("stats").files_changed,
+        1,
+        "debe contar el fichero untracked"
+    );
+    assert_eq!(
+        git_ok(&repo, &["ls-files"]).trim(),
+        "",
+        "el índice real no debe modificarse"
+    );
 }
 
 /// Fija el token de git (valor de prueba no real) en la configuración.
@@ -1992,6 +2364,15 @@ async fn la_exportacion_csv_cita_todo_y_neutraliza_formulas() {
         ),
         "cabecera intacta: {:?}",
         csv
+    );
+
+    // AUD-031: mismo orden que la UI (timestamp descendente), aunque el
+    // historial persistido se haya insertado en orden ascendente.
+    let pos_reciente = csv.find("1700000001,").expect("fila más reciente");
+    let pos_antigua = csv.find("1700000000,").expect("fila antigua");
+    assert!(
+        pos_reciente < pos_antigua,
+        "el CSV debe ir de más reciente a más antiguo: {csv:?}"
     );
 
     // (a) Path con coma intacto (antes se cambiaba por ';') y fórmula neutralizada

@@ -2,8 +2,7 @@
 
 <div align="center">
 
-<img src="docs/screenshot-placeholder-main.png" alt="AutoCommit GitGenius – main view" width="800">
-<!-- Replace with your actual screenshot -->
+<!-- Screenshot deliberately omitted: the repository does not ship a main-view image yet. -->
 
 **Open-source desktop application by [Operia Systems](https://operiasystems.com) for automating Git commits using configurable local or cloud LLMs.**
 
@@ -88,7 +87,9 @@ The application supports **multiple repositories simultaneously**, each with its
 
 ## Download
 
-The latest release is **v1.1.2**, available for Windows, macOS and Linux:
+The latest published release is **v1.1.2**, available for Windows, macOS and Linux:
+
+> **v1.1.3 is pending publication.** The `fix/v1.1.3` branch contains the audit fixes listed in [Known issues and roadmap](#known-issues-and-roadmap). Version files intentionally remain at `1.1.2`; binaries and tags will be created only after review and merge.
 
 | Platform | File | Size |
 |---|---|---|
@@ -153,7 +154,9 @@ This means you can have one repository auto-committing every 15 minutes and anot
 
 ### Configurable LLM providers
 
-The application is provider-agnostic. You can point it at a local server running LM Studio or Ollama with no API key required, or configure it with a cloud provider of your choice. The base URL, model name, and API key are all user-configurable from the Settings panel.
+The application is provider-agnostic. You can point it at a local server running LM Studio or Ollama with no API key required, or configure it with a cloud provider of your choice. The base URL, model name, API key, and `max_tokens` (64–4096, default 512) are all user-configurable from the Settings panel. HTTP 429 responses respect a bounded `Retry-After` header without retry loops, and the connection test uses the selected provider.
+
+Before a diff is sent to a provider that can send it off-device (API key or non-loopback endpoint, including Custom), a best-effort secret guard scans it for likely credentials. If something is detected, the call is skipped and the heuristic message is used; the AI smart-trigger path also emits an `ai-secret-guard` warning, and Settings warns whenever a provider would send off-device. The guard never logs or transmits the matched value.
 
 ### Per-repository trigger modes
 
@@ -169,6 +172,8 @@ Repositories can be reordered by **drag & drop** or with ordering buttons, and *
 ### Silent background push
 
 A Git token can be configured in Settings for repositories with push enabled. The token is passed to `git push` through the `GIT_CONFIG_COUNT/KEY/VALUE` environment variables (`http.extraHeader` with `Authorization: Basic ...`), so it never appears in the process command line or in `.git/config`; pushing happens silently in the background without interactive credentials or a configured credential helper. Requires Git >= 2.31.
+
+The commit and local tag are always created. Push of the branch and of the tag are skipped when the current `HEAD` does not match the repository's configured push branch; the result message and history explain the skip instead of pushing the wrong branch.
 
 ### Three commit generation modes
 
@@ -380,11 +385,11 @@ The installer is generated in `src-tauri/target/release/bundle/`.
 The repository includes a GitHub Actions workflow (`.github/workflows/release.yml`) that automatically builds for Windows, macOS, and Linux when a tag matching `v*` is pushed:
 
 ```bash
-git tag v1.0.8
-git push origin v1.0.8
+git tag vX.Y.Z
+git push origin vX.Y.Z
 ```
 
-The current published release is **v1.1.2**, available for [download here](https://github.com/Phosky71/AutoCommit-GitGenius/releases/latest).
+The current published release is **v1.1.2**, available for [download here](https://github.com/Phosky71/AutoCommit-GitGenius/releases/latest). The next release, **v1.1.3**, is pending review and merge; do not create its tag until `package.json` and `src-tauri/tauri.conf.json` have both been bumped and the release workflow has been checked.
 
 ---
 
@@ -400,7 +405,7 @@ All settings are stored as a single JSON file in the OS user config directory:
 
 The config file stores global settings, all repository entries, theme preference, and the full commit history. It is created automatically on first run.
 
-> **Important:** API keys are stored in plain text in this local file. Ensure your machine's config directory is appropriately protected.
+> **Security note:** API keys and the Git push token (`git_token`) are stored in **plain text** in this local file. OS keyring storage is not implemented yet (deferred to v1.2.0), so restrict access to the file and never commit it or paste it into issues. Before sending a diff to a provider that can send it off-device, the app performs a **best-effort** scan for likely secrets (assignments, known prefixes, PEM, `.env`, JWT, URLs with credentials, etc.) and falls back to a heuristic message when it finds one; providers that would send off-device are flagged in Settings and the AI trigger emits a warning. It does not detect bare 40-character hex strings or headerless base64, because those collide with Git hashes. This reduces risk but is not a guarantee. For sensitive code, use a local provider (LM Studio, Ollama, LocalAI) or review the diff manually. Never use real production credentials in test repositories.
 
 ---
 
@@ -451,10 +456,19 @@ This project is actively developed. The following issues are currently known and
 
 | Status | Issue |
 |---|---|
-| Done | Async Git execution - std::process::Command calls in git.rs and commands.rs migrated to tokio::process::Command (run_git helper, timeouts, kill_on_drop); config persistence moved to spawn_blocking. Long operations (e.g. git push) no longer block the UI (AUD-007). |
+| Done | Async Git execution — `std::process::Command` calls in `git.rs` and `commands.rs` migrated to `tokio::process::Command` (`run_git` helper, timeouts, `kill_on_drop`); config persistence moved to `spawn_blocking`. Long operations (e.g. `git push`) no longer block the UI (AUD-007). |
+| Resolved in v1.1.3 (pending publication) | Push and commit errors include redacted `stderr`; when `stderr` is empty the exit code is shown instead of an opaque failure (AUD-018). |
+| Resolved in v1.1.3 (pending publication) | Best-effort secret guard before off-device LLM calls; detected diffs fall back to the heuristic message, the AI trigger emits an `ai-secret-guard` event, and Settings warns when a provider would send off-device (AUD-022/AUD-039). |
+| Resolved in v1.1.3 (pending publication) | `max_tokens` is configurable (64–4096, default 512); HTTP 429 responses respect a `Retry-After` value bounded to 3600 seconds without retry loops (AUD-021). |
+| Resolved in v1.1.3 (pending publication) | The commit and local tag are always created; push of branch and tag is skipped when `HEAD` differs from the configured push branch; the result and history explain why (AUD-035). |
+| Resolved in v1.1.3 (pending publication) | Dry run on a repository without `HEAD` includes untracked files through a temporary index (AUD-017). |
+| Resolved in v1.1.3 (pending publication) | Frontend robustness: delegated empty-state action, unescaped branch labels fixed, and a visible banner when the Tauri bridge is unavailable (AUD-027/028/029). |
+| Resolved in v1.1.3 (pending publication) | Repository validation accepts `.git` directories, `.git` files (worktrees/submodules), and bare repositories; remote listing hides only the symbolic `<remote>/HEAD` line (AUD-030/033). |
+| Resolved in v1.1.3 (pending publication) | CSV export uses the same newest-first order as the history UI (AUD-031). |
+| Resolved in v1.1.3 (pending publication) | Removed unused `get_masked_api_key`, `mask_api_key`, and `stop_auto_commit`; legacy serialized `AppConfig` fields are retained for backward compatibility (AUD-026). |
+| Deferred to v1.2.0 | OS keyring storage for API keys and `git_token`; the local config remains plain text until then (AUD-024). |
 
-
-> Previously known issues (API key persistence, timer logic, commit history accuracy) were fixed across the v1.1.x releases.
+> Previously known issues (API key persistence, timer logic, commit history accuracy) were fixed across the v1.1.x releases. Items marked “pending publication” are implemented on `fix/v1.1.3` but are not part of the published v1.1.2 binaries.
 
 ---
 
@@ -520,7 +534,9 @@ La aplicación soporta **múltiples repositorios simultáneamente**, cada uno co
 
 ## Descarga
 
-La última versión es **v1.1.2**, disponible para Windows, macOS y Linux:
+La última versión publicada es **v1.1.2**, disponible para Windows, macOS y Linux:
+
+> **v1.1.3 está pendiente de publicación.** La rama `fix/v1.1.3` contiene los cierres de auditoría descritos en [Problemas conocidos y hoja de ruta](#problemas-conocidos-y-hoja-de-ruta). Los archivos de versión siguen intencionadamente en `1.1.2`; los binarios y tags se crearán solo tras revisión y merge.
 
 | Plataforma | Archivo | Tamaño |
 |---|---|---|
@@ -585,7 +601,9 @@ Esto permite, por ejemplo, tener un repositorio haciendo auto-commit cada 15 min
 
 ### Proveedores LLM configurables
 
-La aplicación es agnóstica al proveedor. Se puede apuntar a un servidor local con LM Studio u Ollama sin necesitar API key, o configurar un proveedor cloud. La base URL, el nombre del modelo y la API key son configurables desde el panel de Settings.
+La aplicación es agnóstica al proveedor. Se puede apuntar a un servidor local con LM Studio u Ollama sin necesitar API key, o configurar un proveedor cloud. La base URL, el nombre del modelo, la API key y `max_tokens` (64–4096, por defecto 512) son configurables desde el panel de Settings. Las respuestas HTTP 429 respetan un `Retry-After` acotado sin bucles de reintento, y el test de conexión usa el proveedor seleccionado.
+
+Antes de enviar un diff a un proveedor que puede enviarlo fuera del equipo (API key o endpoint no loopback, incluido Custom), una guarda best-effort escanea posibles credenciales. Si detecta algo, se omite la llamada y se usa el mensaje heurístico; el flujo de smart trigger también emite un aviso `ai-secret-guard`, y Settings avisa siempre que el proveedor enviaría fuera del equipo. La guarda nunca registra ni transmite el valor detectado.
 
 ### Modos de disparo por repositorio
 
@@ -601,6 +619,8 @@ Los repositorios se pueden reordenar con **drag & drop** o con botones de orden,
 ### Push silencioso en background
 
 Se puede configurar un token de Git en Settings para los repositorios con push habilitado. El token se pasa a `git push` mediante las variables de entorno `GIT_CONFIG_COUNT/KEY/VALUE` (`http.extraHeader` con `Authorization: Basic ...`), de forma que no aparece en la línea de comandos del proceso ni en `.git/config`; el push ocurre silenciosamente sin credenciales interactivas ni credential helper configurado. Requiere Git >= 2.31.
+
+El commit y el tag local se crean siempre. El push de la rama y del tag se omite cuando el `HEAD` actual no coincide con la branch de push configurada; el mensaje de resultado y el historial explican la omisión en lugar de empujar la rama equivocada.
 
 ### Tres modos de generación
 
@@ -791,11 +811,11 @@ El instalador se genera en `src-tauri/target/release/bundle/`.
 El repositorio incluye un workflow de GitHub Actions (`.github/workflows/release.yml`) que compila automáticamente para Windows, macOS y Linux cuando se sube un tag con formato `v*`:
 
 ```bash
-git tag v1.0.8
-git push origin v1.0.8
+git tag vX.Y.Z
+git push origin vX.Y.Z
 ```
 
-El release publicado actualmente es **v1.1.2**, disponible para [descarga aquí](https://github.com/Phosky71/AutoCommit-GitGenius/releases/latest).
+El release publicado actualmente es **v1.1.2**, disponible para [descarga aquí](https://github.com/Phosky71/AutoCommit-GitGenius/releases/latest). El siguiente release, **v1.1.3**, está pendiente de revisión y merge; no crees su tag hasta que `package.json` y `src-tauri/tauri.conf.json` se hayan actualizado y se haya comprobado el workflow de release.
 
 ---
 
@@ -811,7 +831,7 @@ Toda la configuración se guarda en un único archivo JSON en el directorio de c
 
 El archivo almacena ajustes globales, todos los repositorios configurados, preferencia de tema e historial completo de commits. Se crea automáticamente en el primer uso.
 
-> **Importante:** Las API keys se almacenan en texto plano en este archivo local. Asegúrate de que el directorio de configuración de tu equipo está apropiadamente protegido.
+> **Aviso de seguridad:** las API keys y el token de push de Git (`git_token`) se almacenan en **texto plano** en este archivo local. El almacenamiento en el keyring del sistema operativo todavía no está implementado (diferido a v1.2.0), así que restringe el acceso al archivo y no lo subas al repositorio ni pegues su contenido en issues. Antes de enviar un diff a un proveedor que puede enviarlo fuera del equipo, la app hace un escaneo **best-effort** de posibles secretos (asignaciones, prefijos conocidos, PEM, `.env`, JWT, URLs con credenciales, etc.) y, si encuentra algo, usa el mensaje heurístico; los proveedores que enviarían fuera del equipo se señalan en Settings y el smart trigger emite un aviso. No detecta cadenas hexadecimales de 40 caracteres ni base64 sin cabecera, porque chocan con hashes de Git. Esto reduce el riesgo pero no es una garantía. Para código sensible, usa un proveedor local (LM Studio, Ollama, LocalAI) o revisa el diff manualmente. No uses credenciales reales de producción en repositorios de prueba.
 
 ---
 
@@ -862,9 +882,19 @@ Este proyecto está en desarrollo activo. Los siguientes problemas son conocidos
 
 | Estado | Problema |
 |---|---|
-| Hecho | Ejecución de Git asíncrona — llamadas con `std::process::Command` en `git.rs` y `commands.rs` migradas a `tokio::process::Command` (helper `run_git`, timeouts, kill_on_drop); persistencia en `spawn_blocking`. Las operaciones largas (p. ej. `git push`) ya no bloquean la UI (AUD-007). |
+| Hecho | Ejecución de Git asíncrona — llamadas con `std::process::Command` en `git.rs` y `commands.rs` migradas a `tokio::process::Command` (helper `run_git`, timeouts, `kill_on_drop`); persistencia en `spawn_blocking`. Las operaciones largas (p. ej. `git push`) ya no bloquean la UI (AUD-007). |
+| Resuelto en v1.1.3 (pendiente de publicar) | Los errores de push y commit incluyen `stderr` redactado; si `stderr` está vacío se muestra el código de salida en lugar de un fallo opaco (AUD-018). |
+| Resuelto en v1.1.3 (pendiente de publicar) | Guarda best-effort de secretos antes de llamar a proveedores off-device; si detecta un diff sensible usa el mensaje heurístico, el smart trigger emite `ai-secret-guard` y Settings avisa cuando el envío es off-device (AUD-022/AUD-039). |
+| Resuelto en v1.1.3 (pendiente de publicar) | `max_tokens` configurable (64–4096, por defecto 512); las respuestas HTTP 429 respetan `Retry-After` acotado a 3600 s sin bucles de reintento (AUD-021). |
+| Resuelto en v1.1.3 (pendiente de publicar) | El commit y el tag local se crean siempre; el push de rama y tag se omite cuando `HEAD` difiere de la branch de push configurada; el resultado y el historial explican el motivo (AUD-035). |
+| Resuelto en v1.1.3 (pendiente de publicar) | El dry run sin `HEAD` incluye archivos untracked mediante un índice temporal (AUD-017). |
+| Resuelto en v1.1.3 (pendiente de publicar) | Robustez frontend: acción delegada del estado vacío, escape correcto de la branch y banner visible cuando falta el bridge de Tauri (AUD-027/028/029). |
+| Resuelto en v1.1.3 (pendiente de publicar) | La validación acepta `.git` directorio, `.git` archivo (worktrees/submódulos) y repos bare; el listado remoto oculta solo la línea simbólica `<remoto>/HEAD` (AUD-030/033). |
+| Resuelto en v1.1.3 (pendiente de publicar) | La exportación CSV usa el mismo orden (más reciente primero) que la UI de historial (AUD-031). |
+| Resuelto en v1.1.3 (pendiente de publicar) | Eliminados `get_masked_api_key`, `mask_api_key` y `stop_auto_commit` sin uso; los campos legacy serializados de `AppConfig` se conservan por compatibilidad (AUD-026). |
+| Diferido a v1.2.0 | Almacenamiento de API keys y `git_token` en el keyring del sistema; el config local sigue en texto plano hasta entonces (AUD-024). |
 
-> Problemas anteriormente conocidos (persistencia de la API key, lógica del timer, exactitud del historial) quedaron corregidos en las versiones v1.1.x.
+> Problemas anteriormente conocidos (persistencia de la API key, lógica del timer, exactitud del historial) quedaron corregidos en las versiones v1.1.x. Los elementos marcados como “pendiente de publicar” están implementados en `fix/v1.1.3`, pero no forman parte de los binarios publicados de v1.1.2.
 
 ---
 

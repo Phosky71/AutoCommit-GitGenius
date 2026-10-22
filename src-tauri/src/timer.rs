@@ -70,6 +70,7 @@ pub struct TickParams {
     pub base_url: String,
     pub model: String,
     pub api_key: String,
+    pub max_tokens: u32,
     pub smart_mode: SmartMode,
     pub smart_threshold_lines: u64,
     pub human_in_the_loop: bool,
@@ -86,6 +87,7 @@ pub fn tick_params_from_config(config_arc: &Arc<Mutex<AppConfig>>) -> Option<Tic
         base_url: c.llm_base_url.clone(),
         model: c.llm_model_name.clone(),
         api_key: c.llm_api_key.clone(),
+        max_tokens: c.max_tokens,
         smart_mode: c.smart_mode.clone(),
         smart_threshold_lines: c.smart_threshold_lines,
         human_in_the_loop: c.human_in_the_loop,
@@ -108,6 +110,7 @@ pub async fn timer_tick<R: tauri::Runtime>(
         base_url,
         model,
         api_key,
+        max_tokens,
         smart_mode,
         smart_threshold_lines: threshold,
         human_in_the_loop: hitl,
@@ -233,6 +236,7 @@ pub async fn timer_tick<R: tauri::Runtime>(
                     &base_url,
                     &model,
                     &api_key,
+                    max_tokens,
                     &diff_content,
                 )
                 .await
@@ -251,6 +255,13 @@ pub async fn timer_tick<R: tauri::Runtime>(
                     Err(e) => {
                         // FIX AUD-004 (3/3): si el LLM falla NO se persiste
                         // el hash; el próximo tick reintentará la evaluación.
+                        // AUD-022: además, un bloqueo por secretos se avisa en
+                        // la UI (el hash tampoco se persiste y no se commitea).
+                        if e.starts_with(crate::llm::SECRET_GUARD_PREFIX) {
+                            if let Some(window) = app_handle.get_webview_window("main") {
+                                let _ = window.emit("ai-secret-guard", e.clone());
+                            }
+                        }
                         break 'ai_eval Err(e);
                     }
                 }
@@ -283,6 +294,7 @@ pub async fn timer_tick<R: tauri::Runtime>(
             &base_url,
             &model,
             &api_key,
+            max_tokens,
             &smart_mode,
             threshold,
             push_enabled,
@@ -361,10 +373,4 @@ pub async fn timer_tick<R: tauri::Runtime>(
         }
     }
     results
-}
-
-#[tauri::command]
-pub async fn stop_auto_commit(state: tauri::State<'_, AppState>) -> Result<()> {
-    *state.timer_running.lock().map_err(|e| e.to_string())? = false;
-    Ok(())
 }

@@ -1,8 +1,8 @@
 use tauri::State;
 
 use crate::config::{
-    get_config_path, mask_api_key, now_unix, AppConfig, AppState, CommitHistoryEntry, CommitResult,
-    DiffStatsPublic, LlmProvider, RepoEntry, Result, SmartMode,
+    get_config_path, now_unix, AppConfig, AppState, CommitHistoryEntry, CommitResult,
+    DiffStatsPublic, LlmProvider, RepoEntry, Result, SmartMode, MAX_MAX_TOKENS, MIN_MAX_TOKENS,
 };
 use crate::git::{
     analyze_diff, run_commit_internal, run_git, GIT_DEFAULT_TIMEOUT, GIT_PUSH_TIMEOUT,
@@ -30,6 +30,7 @@ pub async fn run_commit(path: String, state: State<'_, AppState>) -> Result<Comm
         cooldown,
         last_commit,
         git_token, // FIX 1
+        max_tokens,
     ) = {
         let c = state.config.lock().map_err(|e| e.to_string())?;
         let repo = c.repos.iter().find(|r| r.path == path);
@@ -53,6 +54,7 @@ pub async fn run_commit(path: String, state: State<'_, AppState>) -> Result<Comm
             repo.map(|r| r.last_commit_time)
                 .unwrap_or(c.last_successful_commit),
             c.git_token.clone(),
+            c.max_tokens,
         )
     };
 
@@ -62,6 +64,7 @@ pub async fn run_commit(path: String, state: State<'_, AppState>) -> Result<Comm
         &base_url,
         &model,
         &api_key,
+        max_tokens,
         &smart_mode,
         threshold,
         push_enabled,
@@ -242,6 +245,21 @@ pub async fn confirm_commit(
                 "{} (⚠️ Push skipped: invalid remote or branch name)",
                 final_message
             );
+        } else if !crate::git::current_branch_name(&path)
+            .await
+            .map(|b| b == push_branch)
+            .unwrap_or(false)
+        {
+            // AUD-035: nunca empujar una rama distinta de la configurada.
+            let actual = crate::git::current_branch_name(&path)
+                .await
+                .unwrap_or_else(|_| "(unknown)".to_string());
+            // El commit y el tag local ya existen (el tag se crea más arriba);
+            // solo se omite el push de rama y de tag.
+            final_message = format!(
+                "{} (⚠️ Push skipped (branch and tag): current branch '{}' does not match configured push branch '{}')",
+                final_message, actual, push_branch
+            );
         } else if !crate::git::supports_git_config_env().await {
             final_message = format!(
                 "{} (⚠️ Push failed: Git >= 2.31 is required for secure credential passing)",
@@ -324,10 +342,15 @@ pub async fn confirm_commit(
                 .map_err(|e| format!("Git push error: {}", e))?;
 
             if !push_out.status.success() {
-                final_message = format!(
-                    "{} (⚠️ Push failed: Check Token permissions)",
-                    final_message
-                );
+                // FIX AUD-018: la causa real del push, redactada ANTES de
+                // truncar para que el token/URL nunca se publique.
+                let causa = crate::git::stderr_resumen(&push_out, &git_token);
+                let causa = if causa.is_empty() {
+                    format!("git push failed (exit code {:?})", push_out.status.code())
+                } else {
+                    causa
+                };
+                final_message = format!("{} (⚠️ Push failed: {causa})", final_message);
             } else if tag_created {
                 // FIX AUD-005: solo se intenta el push del tag si su creación
                 // funcionó (la rama ya se pudo empujar)
@@ -341,7 +364,16 @@ pub async fn confirm_commit(
                         .map_err(|e| format!("Git push tag error: {}", e))?;
 
                     if !push_tag_out.status.success() {
-                        final_message = format!("{} (⚠️ Tag push failed)", final_message);
+                        let causa = crate::git::stderr_resumen(&push_tag_out, &git_token);
+                        let causa = if causa.is_empty() {
+                            format!(
+                                "git push tag failed (exit code {:?})",
+                                push_tag_out.status.code()
+                            )
+                        } else {
+                            causa
+                        };
+                        final_message = format!("{} (⚠️ Tag push failed: {causa})", final_message);
                     }
                 }
             }
@@ -415,7 +447,7 @@ pub async fn cancel_pending(path: String, state: State<'_, AppState>) -> Result<
 
 #[tauri::command]
 pub async fn dry_run_commit(path: String, state: State<'_, AppState>) -> Result<CommitResult> {
-    let (provider, base_url, model, api_key, smart_mode, threshold, commit_prefix) = {
+    let (provider, base_url, model, api_key, max_tokens, smart_mode, threshold, commit_prefix) = {
         let c = state.config.lock().map_err(|e| e.to_string())?;
         let repo_prefix = c
             .repos
@@ -428,6 +460,7 @@ pub async fn dry_run_commit(path: String, state: State<'_, AppState>) -> Result<
             c.llm_base_url.clone(),
             c.llm_model_name.clone(),
             c.llm_api_key.clone(),
+            c.max_tokens,
             c.smart_mode.clone(),
             c.smart_threshold_lines,
             repo_prefix,
@@ -439,6 +472,7 @@ pub async fn dry_run_commit(path: String, state: State<'_, AppState>) -> Result<
         &base_url,
         &model,
         &api_key,
+        max_tokens,
         &smart_mode,
         threshold,
         false,
@@ -467,6 +501,7 @@ pub async fn save_settings(
     llm_base_url: Option<String>,
     llm_model_name: Option<String>,
     llm_api_key: Option<String>,
+    max_tokens: Option<u32>,
     smart_mode: Option<SmartMode>,
     smart_threshold_lines: Option<u64>,
     human_in_the_loop: Option<bool>,
@@ -474,6 +509,14 @@ pub async fn save_settings(
     theme: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<()> {
+    if let Some(v) = max_tokens {
+        if !(MIN_MAX_TOKENS..=MAX_MAX_TOKENS).contains(&v) {
+            return Err(format!(
+                "max_tokens must be between {MIN_MAX_TOKENS} and {MAX_MAX_TOKENS}"
+            ));
+        }
+    }
+
     // FIX AUD-007: mutaciones en bloque bajo lock; escritura fuera del
     // worker async (lock soltado antes del await).
     let snapshot = {
@@ -489,6 +532,9 @@ pub async fn save_settings(
         }
         if let Some(v) = llm_api_key {
             c.llm_api_key = v;
+        }
+        if let Some(v) = max_tokens {
+            c.max_tokens = v;
         }
         if let Some(v) = smart_mode {
             c.smart_mode = v;
@@ -519,6 +565,11 @@ pub async fn save_settings(
 )]
 #[tauri::command]
 pub async fn save_config(config: AppConfig, state: State<'_, AppState>) -> Result<()> {
+    if !(MIN_MAX_TOKENS..=MAX_MAX_TOKENS).contains(&config.max_tokens) {
+        return Err(format!(
+            "max_tokens must be between {MIN_MAX_TOKENS} and {MAX_MAX_TOKENS}"
+        ));
+    }
     // FIX AUD-007: mismo patrón snapshot + spawn_blocking que save_settings.
     let snapshot = {
         let mut app_config = state.config.lock().map_err(|e| e.to_string())?;
@@ -543,7 +594,7 @@ pub async fn load_config_from_file(state: State<'_, AppState>) -> Result<AppConf
     let config_path = get_config_path()?;
     // FIX AUD-007: la lectura del fichero (bloqueante) sale al pool de
     // bloqueo; el parseo es puro y el lock solo asigna el estado en memoria.
-    let config: AppConfig = if config_path.exists() {
+    let mut config: AppConfig = if config_path.exists() {
         let content = tokio::task::spawn_blocking(move || std::fs::read_to_string(&config_path))
             .await
             .map_err(|e| format!("read join error: {e}"))?
@@ -552,6 +603,9 @@ pub async fn load_config_from_file(state: State<'_, AppState>) -> Result<AppConf
     } else {
         AppConfig::default()
     };
+    // AUD-021: un config.json editado a mano no puede dejar el límite fuera
+    // del rango soportado por los proveedores.
+    config.max_tokens = config.max_tokens.clamp(MIN_MAX_TOKENS, MAX_MAX_TOKENS);
     *state.config.lock().map_err(|e| e.to_string())? = config.clone();
     Ok(config)
 }
@@ -565,15 +619,18 @@ pub async fn get_provider_defaults(provider: LlmProvider) -> Result<(String, Str
 }
 
 #[tauri::command]
-pub async fn get_masked_api_key(state: State<'_, AppState>) -> Result<String> {
-    Ok(mask_api_key(
-        &state.config.lock().map_err(|e| e.to_string())?.llm_api_key,
-    ))
-}
-
-#[tauri::command]
 pub async fn validate_repo_path(path: String) -> Result<bool> {
-    Ok(std::path::Path::new(&path).join(".git").is_dir())
+    // AUD-030: un worktree/submódulo usa `.git` como ARCHIVO con `gitdir:`;
+    // un repo bare no tiene `.git`. Ambos son repositorios git válidos.
+    let p = std::path::Path::new(&path);
+    if !p.is_dir() {
+        return Ok(false);
+    }
+    let dot_git = p.join(".git");
+    if dot_git.is_dir() || dot_git.is_file() {
+        return Ok(true);
+    }
+    Ok(p.join("HEAD").is_file() && p.join("objects").is_dir() && p.join("refs").is_dir())
 }
 
 #[tauri::command]
@@ -589,6 +646,19 @@ pub async fn get_current_branch(path: String) -> Result<String> {
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
+/// AUD-033: oculta únicamente la línea simbólica `<remoto>/HEAD [-> ...]`;
+/// una rama real como `origin/fix/HEAD-detection` debe seguir visible.
+fn es_head_simbolico_remoto(linea: &str) -> bool {
+    let mut partes = linea.split_whitespace();
+    let Some(nombre) = partes.next() else {
+        return false;
+    };
+    if !nombre.ends_with("/HEAD") {
+        return false;
+    }
+    matches!(partes.next(), None | Some("->"))
+}
+
 #[tauri::command]
 pub async fn list_remote_branches(path: String) -> Result<Vec<String>> {
     let out = run_git(&path, ["branch", "-r"], &[], GIT_DEFAULT_TIMEOUT)
@@ -597,7 +667,7 @@ pub async fn list_remote_branches(path: String) -> Result<Vec<String>> {
     Ok(String::from_utf8_lossy(&out.stdout)
         .lines()
         .map(|l| l.trim().to_string())
-        .filter(|l| !l.is_empty() && !l.contains("HEAD"))
+        .filter(|l| !l.is_empty() && !es_head_simbolico_remoto(l))
         .collect())
 }
 
@@ -640,6 +710,12 @@ pub async fn get_diff_preview(path: String, state: State<'_, AppState>) -> Resul
     })
 }
 
+/// AUD-031: UI y CSV deben compartir exactamente el mismo orden (más reciente
+/// primero), sin depender del orden de inserción del historial persistido.
+fn ordenar_historial_desc(historial: &mut [CommitHistoryEntry]) {
+    historial.sort_by_key(|a| std::cmp::Reverse(a.timestamp));
+}
+
 #[tauri::command]
 pub async fn get_commit_history(state: State<'_, AppState>) -> Result<Vec<CommitHistoryEntry>> {
     let mut h = state
@@ -648,16 +724,18 @@ pub async fn get_commit_history(state: State<'_, AppState>) -> Result<Vec<Commit
         .map_err(|e| e.to_string())?
         .commit_history
         .clone();
-    h.sort_by_key(|a| std::cmp::Reverse(a.timestamp));
+    ordenar_historial_desc(&mut h);
     Ok(h)
 }
 
 #[tauri::command]
 pub async fn export_history_csv(state: State<'_, AppState>) -> Result<String> {
     let c = state.config.lock().map_err(|e| e.to_string())?;
+    let mut historial = c.commit_history.clone();
+    ordenar_historial_desc(&mut historial);
     let mut csv = "timestamp,repo,message,used_llm,files_changed,insertions,deletions,est_tokens\n"
         .to_string();
-    for e in &c.commit_history {
+    for e in &historial {
         // FIX AUD-019: todas las celdas de texto con citado completo
         // (comillas dobladas, saltos de línea preservados) y neutralización
         // de prefijos de fórmula; los campos numéricos/bool van sin citar.
@@ -800,6 +878,7 @@ pub async fn test_connection(
         &base_url,
         &model,
         &api_key,
+        512,
         "Reply with exactly the word 'Connected'.",
     )
     .await
@@ -1024,5 +1103,21 @@ mod tests_open_url {
         ] {
             assert!(!is_safe_open_url(url), "{:?}", url);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests_remote_head {
+    use super::es_head_simbolico_remoto;
+
+    #[test]
+    fn aud033_solo_filtra_la_linea_simbolica_head() {
+        assert!(es_head_simbolico_remoto("origin/HEAD"));
+        assert!(es_head_simbolico_remoto("origin/HEAD -> origin/main"));
+        assert!(es_head_simbolico_remoto("upstream/HEAD -> upstream/trunk"));
+        assert!(!es_head_simbolico_remoto("origin/main"));
+        assert!(!es_head_simbolico_remoto("origin/fix/HEAD-detection"));
+        assert!(!es_head_simbolico_remoto("origin/HEAD-fix"));
+        assert!(!es_head_simbolico_remoto(""));
     }
 }

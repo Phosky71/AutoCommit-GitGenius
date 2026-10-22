@@ -254,8 +254,10 @@ pub async fn confirm_commit(
             let actual = crate::git::current_branch_name(&path)
                 .await
                 .unwrap_or_else(|_| "(unknown)".to_string());
+            // El commit y el tag local ya existen (el tag se crea más arriba);
+            // solo se omite el push de rama y de tag.
             final_message = format!(
-                "{} (⚠️ Push skipped: current branch '{}' does not match configured push branch '{}')",
+                "{} (⚠️ Push skipped (branch and tag): current branch '{}' does not match configured push branch '{}')",
                 final_message, actual, push_branch
             );
         } else if !crate::git::supports_git_config_env().await {

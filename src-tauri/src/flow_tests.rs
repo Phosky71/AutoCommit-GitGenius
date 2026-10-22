@@ -1836,7 +1836,7 @@ async fn aud035_no_empuja_si_la_rama_actual_no_es_la_configurada() {
         "feat: trabajo en otra rama".into(),
         true,
         false,
-        None,
+        Some("v-aud035-local".into()),
         fx.state(),
     )
     .await
@@ -1849,6 +1849,11 @@ async fn aud035_no_empuja_si_la_rama_actual_no_es_la_configurada() {
         resultado.message
     );
     assert!(
+        resultado.message.contains("tag"),
+        "debe avisar que el push del tag también se omite: {}",
+        resultado.message
+    );
+    assert!(
         resultado.message.contains("otra") && resultado.message.contains("main"),
         "debe indicar rama actual y configurada: {}",
         resultado.message
@@ -1857,10 +1862,123 @@ async fn aud035_no_empuja_si_la_rama_actual_no_es_la_configurada() {
         mensaje_de_historial(&fx, &repo_path).contains("Push skipped"),
         "el aviso debe quedar en el historial"
     );
+    assert!(
+        git_ok(&repo, &["tag", "--list"]).contains("v-aud035-local"),
+        "el tag local debe existir aunque no se empuje"
+    );
     assert_eq!(
         git_ok(&remoto, &["branch", "--format=%(refname:short)"]).trim(),
         "",
         "el remoto no debe recibir ninguna rama"
+    );
+    assert_eq!(
+        git_ok(&remoto, &["tag", "--list"]).trim(),
+        "",
+        "el remoto no debe recibir el tag"
+    );
+
+    clear_config_path_override();
+}
+
+#[tokio::test]
+async fn aud035_tag_local_y_push_omitido_con_head_desacoplado() {
+    let _lock = test_lock().await;
+    let fx = fixture("aud035-detached", false, 0, 30);
+    let repo = fx.repo.clone();
+    let repo_path = fx.repo_path();
+
+    tok_fake_token(&fx, "st-test-token-aud035-detached");
+
+    let remoto = fx.tmp.path().join("remoto.git");
+    fs::create_dir_all(&remoto).unwrap();
+    git_ok(&remoto, &["init", "--bare", "-q"]);
+    git_ok(
+        &repo,
+        &["remote", "add", "origin", &remoto.to_string_lossy()],
+    );
+    git_ok(&repo, &["switch", "--detach", "HEAD"]);
+    fs::write(repo.join("detached.txt"), "trabajo detached\n").unwrap();
+
+    let resultado = confirm_commit(
+        repo_path.clone(),
+        "feat: trabajo detached".into(),
+        true,
+        false,
+        Some("v-aud035-detached".into()),
+        fx.state(),
+    )
+    .await
+    .expect("confirm_commit no debe fallar en detached");
+
+    assert_eq!(commit_count(&repo), 2, "el commit local sí se crea");
+    assert!(
+        resultado.message.contains("Push skipped"),
+        "debe avisar que no se empujó: {}",
+        resultado.message
+    );
+    assert!(
+        resultado.message.contains("HEAD") && resultado.message.contains("main"),
+        "debe indicar HEAD desacoplado y la rama configurada: {}",
+        resultado.message
+    );
+    assert!(
+        git_ok(&repo, &["tag", "--list"]).contains("v-aud035-detached"),
+        "el tag local debe existir en detached"
+    );
+    assert_eq!(
+        git_ok(&remoto, &["branch", "--format=%(refname:short)"]).trim(),
+        "",
+        "el remoto no debe recibir ninguna rama"
+    );
+
+    clear_config_path_override();
+}
+
+#[tokio::test]
+async fn aud035_tag_local_en_repositorio_sin_commits_previos() {
+    let _lock = test_lock().await;
+    let tmp = TempDir::new("aud035-empty");
+    let repo = tmp.path().join("repo");
+    fs::create_dir_all(&repo).unwrap();
+    git_ok(&repo, &["init", "-q"]);
+    git_ok(&repo, &["config", "user.email", "flow-tests@example.com"]);
+    git_ok(&repo, &["config", "user.name", "AutoCommit Flow Tests"]);
+    git_ok(&repo, &["config", "commit.gpgsign", "false"]);
+
+    let config_path = tmp.path().join("config").join("config.json");
+    set_config_path_override(config_path).expect("override de ruta de config");
+    let app = tauri::test::mock_app();
+    app.manage(AppState::default());
+    {
+        let state = app.state::<AppState>();
+        let mut c = state.config.lock().unwrap();
+        c.smart_mode = SmartMode::Never;
+        c.provider = LlmProvider::LmStudio;
+        c.push_enabled = false;
+        c.repos.push(repo_entry(&repo.to_string_lossy(), 30, 0));
+    }
+    fs::write(repo.join("first.txt"), "primer commit\n").unwrap();
+
+    let resultado = confirm_commit(
+        repo.to_string_lossy().to_string(),
+        "feat: primer commit".into(),
+        false,
+        false,
+        Some("v-aud035-first".into()),
+        app.state::<AppState>(),
+    )
+    .await
+    .expect("confirm_commit debe crear el primer commit");
+
+    assert_eq!(commit_count(&repo), 1, "debe existir el primer commit");
+    assert!(
+        git_ok(&repo, &["tag", "--list"]).contains("v-aud035-first"),
+        "el tag local debe crearse en el primer commit"
+    );
+    assert!(
+        !resultado.message.contains("No staged changes"),
+        "no debe confundir un repo sin commits con un diff vacío: {}",
+        resultado.message
     );
 
     clear_config_path_override();

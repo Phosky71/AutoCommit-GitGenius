@@ -69,6 +69,7 @@ async function loadSettings() {
         document.getElementById('cfg-base-url').value = cfg.llm_base_url || '';
         document.getElementById('cfg-model').value = cfg.llm_model_name || '';
         document.getElementById('cfg-threshold').value = cfg.smart_threshold_lines || 10;
+        document.getElementById('cfg-max-tokens').value = cfg.max_tokens || 512;
 
         // FIX 1: Cargar Git Token
         document.getElementById('cfg-git-token').value = cfg.git_token || '';
@@ -93,6 +94,8 @@ async function saveSettings() {
 
     try {
         const apiKey = document.getElementById('cfg-api-key').value.trim();
+        const parsedMaxTokens = parseInt(document.getElementById('cfg-max-tokens').value, 10);
+        const maxTokens = Math.min(4096, Math.max(64, parsedMaxTokens || 512));
         humanInTheLoop = document.getElementById('cfg-human-in-the-loop').checked;
 
         // FIX AUD-010: enviar solo los campos de ajustes generales; el backend
@@ -101,6 +104,7 @@ async function saveSettings() {
             provider: document.getElementById('cfg-provider').value,
             llm_base_url: document.getElementById('cfg-base-url').value.trim(),
             llm_model_name: document.getElementById('cfg-model').value.trim(),
+            max_tokens: maxTokens,
 
             // api_key vacía → null: el backend conserva la clave guardada
             llm_api_key: apiKey || null,

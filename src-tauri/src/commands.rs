@@ -2,7 +2,7 @@ use tauri::State;
 
 use crate::config::{
     get_config_path, mask_api_key, now_unix, AppConfig, AppState, CommitHistoryEntry, CommitResult,
-    DiffStatsPublic, LlmProvider, RepoEntry, Result, SmartMode,
+    DiffStatsPublic, LlmProvider, RepoEntry, Result, SmartMode, MAX_MAX_TOKENS, MIN_MAX_TOKENS,
 };
 use crate::git::{
     analyze_diff, run_commit_internal, run_git, GIT_DEFAULT_TIMEOUT, GIT_PUSH_TIMEOUT,
@@ -30,6 +30,7 @@ pub async fn run_commit(path: String, state: State<'_, AppState>) -> Result<Comm
         cooldown,
         last_commit,
         git_token, // FIX 1
+        max_tokens,
     ) = {
         let c = state.config.lock().map_err(|e| e.to_string())?;
         let repo = c.repos.iter().find(|r| r.path == path);
@@ -53,6 +54,7 @@ pub async fn run_commit(path: String, state: State<'_, AppState>) -> Result<Comm
             repo.map(|r| r.last_commit_time)
                 .unwrap_or(c.last_successful_commit),
             c.git_token.clone(),
+            c.max_tokens,
         )
     };
 
@@ -62,6 +64,7 @@ pub async fn run_commit(path: String, state: State<'_, AppState>) -> Result<Comm
         &base_url,
         &model,
         &api_key,
+        max_tokens,
         &smart_mode,
         threshold,
         push_enabled,
@@ -429,7 +432,7 @@ pub async fn cancel_pending(path: String, state: State<'_, AppState>) -> Result<
 
 #[tauri::command]
 pub async fn dry_run_commit(path: String, state: State<'_, AppState>) -> Result<CommitResult> {
-    let (provider, base_url, model, api_key, smart_mode, threshold, commit_prefix) = {
+    let (provider, base_url, model, api_key, max_tokens, smart_mode, threshold, commit_prefix) = {
         let c = state.config.lock().map_err(|e| e.to_string())?;
         let repo_prefix = c
             .repos
@@ -442,6 +445,7 @@ pub async fn dry_run_commit(path: String, state: State<'_, AppState>) -> Result<
             c.llm_base_url.clone(),
             c.llm_model_name.clone(),
             c.llm_api_key.clone(),
+            c.max_tokens,
             c.smart_mode.clone(),
             c.smart_threshold_lines,
             repo_prefix,
@@ -453,6 +457,7 @@ pub async fn dry_run_commit(path: String, state: State<'_, AppState>) -> Result<
         &base_url,
         &model,
         &api_key,
+        max_tokens,
         &smart_mode,
         threshold,
         false,
@@ -481,6 +486,7 @@ pub async fn save_settings(
     llm_base_url: Option<String>,
     llm_model_name: Option<String>,
     llm_api_key: Option<String>,
+    max_tokens: Option<u32>,
     smart_mode: Option<SmartMode>,
     smart_threshold_lines: Option<u64>,
     human_in_the_loop: Option<bool>,
@@ -488,6 +494,14 @@ pub async fn save_settings(
     theme: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<()> {
+    if let Some(v) = max_tokens {
+        if !(MIN_MAX_TOKENS..=MAX_MAX_TOKENS).contains(&v) {
+            return Err(format!(
+                "max_tokens must be between {MIN_MAX_TOKENS} and {MAX_MAX_TOKENS}"
+            ));
+        }
+    }
+
     // FIX AUD-007: mutaciones en bloque bajo lock; escritura fuera del
     // worker async (lock soltado antes del await).
     let snapshot = {
@@ -503,6 +517,9 @@ pub async fn save_settings(
         }
         if let Some(v) = llm_api_key {
             c.llm_api_key = v;
+        }
+        if let Some(v) = max_tokens {
+            c.max_tokens = v;
         }
         if let Some(v) = smart_mode {
             c.smart_mode = v;
@@ -533,6 +550,11 @@ pub async fn save_settings(
 )]
 #[tauri::command]
 pub async fn save_config(config: AppConfig, state: State<'_, AppState>) -> Result<()> {
+    if !(MIN_MAX_TOKENS..=MAX_MAX_TOKENS).contains(&config.max_tokens) {
+        return Err(format!(
+            "max_tokens must be between {MIN_MAX_TOKENS} and {MAX_MAX_TOKENS}"
+        ));
+    }
     // FIX AUD-007: mismo patrón snapshot + spawn_blocking que save_settings.
     let snapshot = {
         let mut app_config = state.config.lock().map_err(|e| e.to_string())?;
@@ -557,7 +579,7 @@ pub async fn load_config_from_file(state: State<'_, AppState>) -> Result<AppConf
     let config_path = get_config_path()?;
     // FIX AUD-007: la lectura del fichero (bloqueante) sale al pool de
     // bloqueo; el parseo es puro y el lock solo asigna el estado en memoria.
-    let config: AppConfig = if config_path.exists() {
+    let mut config: AppConfig = if config_path.exists() {
         let content = tokio::task::spawn_blocking(move || std::fs::read_to_string(&config_path))
             .await
             .map_err(|e| format!("read join error: {e}"))?
@@ -566,6 +588,9 @@ pub async fn load_config_from_file(state: State<'_, AppState>) -> Result<AppConf
     } else {
         AppConfig::default()
     };
+    // AUD-021: un config.json editado a mano no puede dejar el límite fuera
+    // del rango soportado por los proveedores.
+    config.max_tokens = config.max_tokens.clamp(MIN_MAX_TOKENS, MAX_MAX_TOKENS);
     *state.config.lock().map_err(|e| e.to_string())? = config.clone();
     Ok(config)
 }
@@ -814,6 +839,7 @@ pub async fn test_connection(
         &base_url,
         &model,
         &api_key,
+        512,
         "Reply with exactly the word 'Connected'.",
     )
     .await

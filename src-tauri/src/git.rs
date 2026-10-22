@@ -221,6 +221,7 @@ mod tests {
             "http://127.0.0.1:9/v1",
             "test-model",
             "st-fake-api-key",
+            512,
             "+api_key = abcdefghijklmnop\n",
             &stats,
         )
@@ -296,6 +297,7 @@ pub async fn llm_commit_message(
     base_url: &str,
     model: &str,
     api_key: &str,
+    max_tokens: u32,
     diff_content: &str,
     stats: &DiffStats,
 ) -> (String, bool) {
@@ -323,7 +325,7 @@ pub async fn llm_commit_message(
         "Generate a commit message for these changes:\n\n{}",
         diff_text
     );
-    match call_llm(provider, base_url, model, api_key, &prompt).await {
+    match call_llm(provider, base_url, model, api_key, max_tokens, &prompt).await {
         Ok(msg) => (msg, true),
         Err(_) => (generate_fallback_message(stats), false),
     }
@@ -430,6 +432,7 @@ pub async fn run_commit_internal(
     base_url: &str,
     model: &str,
     api_key: &str,
+    max_tokens: u32,
     smart_mode: &SmartMode,
     smart_threshold_lines: u64,
     push_enabled: bool,
@@ -540,14 +543,31 @@ pub async fn run_commit_internal(
             SmartMode::Never => (generate_fallback_message(&stats), false),
             SmartMode::Smart => {
                 if stats.is_significant {
-                    llm_commit_message(provider, base_url, model, api_key, &diff_content, &stats)
-                        .await
+                    llm_commit_message(
+                        provider,
+                        base_url,
+                        model,
+                        api_key,
+                        max_tokens,
+                        &diff_content,
+                        &stats,
+                    )
+                    .await
                 } else {
                     (generate_fallback_message(&stats), false)
                 }
             }
             SmartMode::Always => {
-                llm_commit_message(provider, base_url, model, api_key, &diff_content, &stats).await
+                llm_commit_message(
+                    provider,
+                    base_url,
+                    model,
+                    api_key,
+                    max_tokens,
+                    &diff_content,
+                    &stats,
+                )
+                .await
             }
         }
     };

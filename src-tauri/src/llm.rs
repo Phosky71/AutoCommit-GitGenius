@@ -269,11 +269,30 @@ pub struct AnthropicContent {
 
 // ---------- LLM CALL ----------
 
+/// AUD-021: `Retry-After` se interpreta solo como segundos y se acota a una
+/// hora. Un valor no numérico (p. ej. una fecha HTTP) se ignora: no se
+/// reintenta en bucle, solo se informa si hay un dato fiable.
+fn parse_retry_after(raw: &str) -> Option<u64> {
+    let seconds = raw.trim().parse::<u64>().ok()?;
+    Some(seconds.min(3600))
+}
+
+fn rate_limit_error(service: &str, retry_after: Option<u64>, body: &str, api_key: &str) -> String {
+    let retry = retry_after
+        .map(|s| format!(" Retry-After: {s}s."))
+        .unwrap_or_default();
+    format!(
+        "{service} rate limited (HTTP 429).{retry} {}",
+        truncate_error_body(body, api_key)
+    )
+}
+
 pub async fn call_llm(
     provider: &LlmProvider,
     base_url: &str,
     model: &str,
     api_key: &str,
+    max_tokens: u32,
     user_content: &str,
 ) -> Result<String> {
     call_llm_with_system(
@@ -281,6 +300,7 @@ pub async fn call_llm(
         base_url,
         model,
         api_key,
+        max_tokens,
         SYSTEM_PROMPT,
         user_content,
     )
@@ -292,6 +312,7 @@ pub async fn call_llm_with_system(
     base_url: &str,
     model: &str,
     api_key: &str,
+    max_tokens: u32,
     system_prompt: &str,
     user_content: &str,
 ) -> Result<String> {
@@ -300,7 +321,7 @@ pub async fn call_llm_with_system(
         let body = AnthropicRequest {
             model: model.to_string(),
             system: system_prompt.to_string(),
-            max_tokens: 256,
+            max_tokens,
             messages: vec![Message {
                 role: "user".to_string(),
                 content: user_content.to_string(),
@@ -315,6 +336,15 @@ pub async fn call_llm_with_system(
             .await
             .map_err(|e| format!("Anthropic connection failed: {}", e))?;
 
+        if resp.status() == reqwest::StatusCode::TOO_MANY_REQUESTS {
+            let retry = resp
+                .headers()
+                .get(reqwest::header::RETRY_AFTER)
+                .and_then(|v| v.to_str().ok())
+                .and_then(parse_retry_after);
+            let body = resp.text().await.unwrap_or_default();
+            return Err(rate_limit_error("Anthropic", retry, &body, api_key));
+        }
         if !resp.status().is_success() {
             return Err(format!(
                 "Anthropic error (HTTP {}): {}",
@@ -341,7 +371,7 @@ pub async fn call_llm_with_system(
     let body = ChatCompletionRequest {
         model: model.to_string(),
         temperature: 0.3,
-        max_tokens: Some(256),
+        max_tokens: Some(max_tokens),
         messages: vec![
             Message {
                 role: "system".to_string(),
@@ -364,6 +394,15 @@ pub async fn call_llm_with_system(
         .await
         .map_err(|e| format!("Connection to {} failed: {}", base_url, e))?;
 
+    if resp.status() == reqwest::StatusCode::TOO_MANY_REQUESTS {
+        let retry = resp
+            .headers()
+            .get(reqwest::header::RETRY_AFTER)
+            .and_then(|v| v.to_str().ok())
+            .and_then(parse_retry_after);
+        let body = resp.text().await.unwrap_or_default();
+        return Err(rate_limit_error("LLM API", retry, &body, api_key));
+    }
     if !resp.status().is_success() {
         return Err(format!(
             "LLM API error (HTTP {}): {}",
@@ -391,6 +430,7 @@ pub async fn ask_llm_if_ready(
     base_url: &str,
     model: &str,
     api_key: &str,
+    max_tokens: u32,
     diff_content: &str,
 ) -> Result<bool> {
     // AUD-022: un diff con secretos verosímiles NUNCA sale hacia un proveedor
@@ -426,6 +466,7 @@ pub async fn ask_llm_if_ready(
         base_url,
         model,
         api_key,
+        max_tokens,
         ai_system_prompt,
         &user_prompt,
     )
@@ -503,8 +544,9 @@ pub fn parse_yes_no(response: &str) -> Option<bool> {
 #[cfg(test)]
 mod tests {
     use super::{
-        ask_llm_if_ready, parse_yes_no, scan_diff_for_secrets, secret_guard_message,
-        truncate_error_body, LlmProvider, SECRET_GUARD_PREFIX,
+        ask_llm_if_ready, parse_retry_after, parse_yes_no, rate_limit_error, scan_diff_for_secrets,
+        secret_guard_message, truncate_error_body, AnthropicRequest, ChatCompletionRequest,
+        LlmProvider, Message, SECRET_GUARD_PREFIX,
     };
 
     #[test]
@@ -649,11 +691,60 @@ mod tests {
             "http://127.0.0.1:9/v1",
             "test-model",
             "st-fake-api-key",
+            512,
             diff,
         )
         .await
         .unwrap_err();
         assert!(error.starts_with(SECRET_GUARD_PREFIX), "{error}");
         assert!(!error.contains("abcdefghijklmnop"), "{error}");
+    }
+
+    // ---------- AUD-021: max_tokens y 429 ----------
+
+    #[test]
+    fn aud021_retry_after_es_numerico_y_se_acota() {
+        assert_eq!(parse_retry_after("120"), Some(120));
+        assert_eq!(parse_retry_after(" 0 "), Some(0));
+        assert_eq!(parse_retry_after("99999"), Some(3600));
+        assert_eq!(parse_retry_after("Wed, 21 Oct 2015 07:28:00 GMT"), None);
+        assert_eq!(parse_retry_after(""), None);
+    }
+
+    #[test]
+    fn aud021_el_error_429_es_propio_y_redacta_la_clave() {
+        let mensaje = rate_limit_error(
+            "LLM API",
+            Some(120),
+            "slow down, key st-fake-api-key",
+            "st-fake-api-key",
+        );
+        assert!(mensaje.contains("HTTP 429"), "{mensaje}");
+        assert!(mensaje.contains("Retry-After: 120s"), "{mensaje}");
+        assert!(!mensaje.contains("st-fake-api-key"), "{mensaje}");
+    }
+
+    #[test]
+    fn aud021_max_tokens_llega_a_ambos_cuerpos() {
+        let openai = ChatCompletionRequest {
+            model: "m".into(),
+            messages: Vec::new(),
+            temperature: 0.3,
+            max_tokens: Some(1024),
+        };
+        let json = serde_json::to_value(&openai).unwrap();
+        assert_eq!(json["max_tokens"], 1024);
+
+        let anthropic = AnthropicRequest {
+            model: "m".into(),
+            messages: vec![Message {
+                role: "user".into(),
+                content: "hola".into(),
+            }],
+            max_tokens: 2048,
+            system: "s".into(),
+        };
+        let json = serde_json::to_value(&anthropic).unwrap();
+        assert_eq!(json["max_tokens"], 2048);
     }
 }

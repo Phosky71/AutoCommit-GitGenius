@@ -152,6 +152,10 @@ pub struct AppConfig {
     pub llm_base_url: String,
     pub llm_model_name: String,
     pub llm_api_key: String,
+    // AUD-021: límite de tokens de salida del LLM (64..=4096). El default
+    // mantiene compatibilidad con config.json antiguos sin este campo.
+    #[serde(default = "default_max_tokens")]
+    pub max_tokens: u32,
     pub smart_mode: SmartMode,
     pub smart_threshold_lines: u64,
     pub push_enabled: bool,
@@ -176,6 +180,13 @@ fn default_theme() -> String {
     "dark".to_string()
 }
 
+fn default_max_tokens() -> u32 {
+    512
+}
+
+pub const MIN_MAX_TOKENS: u32 = 64;
+pub const MAX_MAX_TOKENS: u32 = 4096;
+
 impl Default for AppConfig {
     fn default() -> Self {
         let provider = LlmProvider::default();
@@ -187,6 +198,7 @@ impl Default for AppConfig {
             llm_base_url: provider.default_base_url().to_string(),
             llm_model_name: provider.default_model().to_string(),
             llm_api_key: String::new(),
+            max_tokens: default_max_tokens(),
             provider,
             smart_mode: SmartMode::default(),
             smart_threshold_lines: 10,
@@ -439,6 +451,15 @@ mod tests {
         let p: PendingCommit = serde_json::from_str(json).expect("deser old payload");
         assert_eq!(p.repo_path, "");
         assert_eq!(p.message, "m");
+    }
+
+    // AUD-021: config.json antiguos sin max_tokens cargan con el default 512.
+    #[test]
+    fn app_config_without_max_tokens_uses_512() {
+        let mut valor = serde_json::to_value(AppConfig::default()).unwrap();
+        valor.as_object_mut().unwrap().remove("max_tokens");
+        let cfg: AppConfig = serde_json::from_value(valor).expect("deser config antigua");
+        assert_eq!(cfg.max_tokens, 512);
     }
 
     #[test]

@@ -137,6 +137,12 @@
                                 <input id="cfg-model" class="form-input" type="text" placeholder="e.g. gpt-4o-mini">
                             </div>
                             <div class="form-group">
+                                <label class="form-label" for="cfg-max-tokens">Max tokens</label>
+                                <input id="cfg-max-tokens" class="form-input" type="number"
+                                       min="64" max="4096" step="1" value="512">
+                                <p class="form-hint">Output limit between 64 and 4096 tokens</p>
+                            </div>
+                            <div class="form-group">
                                 <label class="form-label" for="cfg-api-key">API Key</label>
                                 <div class="input-with-btn">
                                     <input id="cfg-api-key" class="form-input" type="password"

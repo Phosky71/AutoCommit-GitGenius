@@ -403,6 +403,7 @@ async fn el_timer_y_la_ejecucion_manual_no_producen_commits_duplicados() {
             "",
             "",
             "",
+            512,
             &SmartMode::Never,
             10,
             false,
@@ -940,6 +941,7 @@ async fn save_settings_no_sobrescribe_el_estado_del_timer() {
         Some("http://localhost:11434/v1".into()),
         Some("llama3.2".into()),
         None, // llm_api_key: None = conservar la clave guardada
+        Some(1024),
         Some(SmartMode::Always),
         Some(15),
         Some(true),
@@ -956,6 +958,7 @@ async fn save_settings_no_sobrescribe_el_estado_del_timer() {
         assert_eq!(c.provider, LlmProvider::Ollama);
         assert_eq!(c.llm_base_url, "http://localhost:11434/v1");
         assert_eq!(c.llm_model_name, "llama3.2");
+        assert_eq!(c.max_tokens, 1024, "max_tokens se guarda");
         assert_eq!(c.smart_mode, SmartMode::Always);
         assert_eq!(c.smart_threshold_lines, 15);
         assert!(c.human_in_the_loop);
@@ -1001,6 +1004,23 @@ async fn save_settings_no_sobrescribe_el_estado_del_timer() {
         !json.contains("\"provider\": \"lm_studio\""),
         "el provider debe haberse actualizado en el persistido"
     );
+
+    // AUD-021: el backend rechaza max_tokens fuera de 64..=4096.
+    let invalido = save_settings(
+        None,
+        None,
+        None,
+        None,
+        Some(10),
+        None,
+        None,
+        None,
+        None,
+        None,
+        state.clone(),
+    )
+    .await;
+    assert!(invalido.is_err(), "max_tokens=10 debe rechazarse");
 
     clear_config_path_override();
 }

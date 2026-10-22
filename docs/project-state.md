@@ -13,8 +13,8 @@ Aplicación de escritorio (Tauri v2 + Rust + frontend HTML/CSS/JS) que automatiz
 
 - **Versión publicada: v1.1.2** (último release en GitHub Releases, build multiplataforma vía `tauri-apps/tauri-action`).
 - Plataformas con binarios en v1.1.2: Windows (instalador NSIS + MSI), macOS (dmg + app.tar.gz, Apple Silicon) y Linux (AppImage, deb, rpm) — Linux es nuevo a partir de v1.1.2.
-- Versión en código: `1.1.2` (coincide en `package.json` y `src-tauri/tauri.conf.json`). **No se ha hecho bump a 1.1.3**: la publicación se prepara en la rama `fix/v1.1.3`.
-- La rama de trabajo es `fix/v1.1.3`, publicada en el PR #3 y pendiente de fusión. Los cierres de auditoría ocupan 16 commits de código (4 nuevos en esta corrección) más el commit de documentación. `master` sigue en `6fb0cda` hasta el merge.
+- Versión en código: `1.1.3` en la rama `release/1.1.3` (coincide en `package.json`, `package-lock.json`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` y `Cargo.lock`). La **última versión publicada sigue siendo v1.1.2**; no se ha creado tag ni release para 1.1.3.
+- El PR #3 (`fix/v1.1.3`) está fusionado en `master` (`30430ac`). Los cierres de auditoría ocupan 21 commits de código más los commits de documentación.
 
 ## Cambios recientes
 
@@ -43,7 +43,7 @@ Aplicación de escritorio (Tauri v2 + Rust + frontend HTML/CSS/JS) que automatiz
 ## Problemas conocidos (ver `TODOLIST.MD`)
 
 - **Hecho: migración a tokio::process::Command completada (AUD-007, fase 1+2).** `run_git` con timeouts/`kill_on_drop`; persistencia en `spawn_blocking`. No quedan llamadas bloqueantes en el pipeline Git; `open_url` es fire-and-forget. Las operaciones largas (git push) ya no bloquean la UI.
-- **Pendiente de publicación:** los cierres AUD-017/018/021/022/026/027/028/029/030/031/033/035/039 están en `fix/v1.1.3`, publicados en el PR #3. La verificación final y el merge siguen pendientes de confirmación.
+- **Pendiente de publicación:** los cierres AUD-017/018/021/022/026/027/028/029/030/031/033/035/039 están en `master` (`30430ac`). La versión en código es 1.1.3; la publicación y el tag siguen pendientes. La suite tiene 117 tests.
 - **AUD-024 (v1.2.0):** no hay integración con el keyring del sistema; API keys y `git_token` se guardan en texto plano en `config.json`. La guarda de secretos cloud es best-effort y no sustituye la protección del archivo ni la revisión manual.
 - **Validación vs. flujo:** la validación reconoce bare repos y worktrees, pero el flujo normal de commit sigue necesitando un working tree con cambios (`git add`/`git commit`); un bare repo no es un destino de commits.
 

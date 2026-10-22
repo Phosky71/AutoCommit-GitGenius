@@ -89,7 +89,7 @@ The application supports **multiple repositories simultaneously**, each with its
 
 The latest published release is **v1.1.2**, available for Windows, macOS and Linux:
 
-> **v1.1.3 is pending publication.** The `fix/v1.1.3` branch contains the audit fixes listed in [Known issues and roadmap](#known-issues-and-roadmap). Version files intentionally remain at `1.1.2`; binaries and tags will be created only after review and merge.
+> **Code version is 1.1.3 on `release/1.1.3`; the latest PUBLISHED release is still v1.1.2.** Binaries and tags will be created only after review and merge.
 
 | Platform | File | Size |
 |---|---|---|
@@ -536,7 +536,7 @@ La aplicación soporta **múltiples repositorios simultáneamente**, cada uno co
 
 La última versión publicada es **v1.1.2**, disponible para Windows, macOS y Linux:
 
-> **v1.1.3 está pendiente de publicación.** La rama `fix/v1.1.3` contiene los cierres de auditoría descritos en [Problemas conocidos y hoja de ruta](#problemas-conocidos-y-hoja-de-ruta). Los archivos de versión siguen intencionadamente en `1.1.2`; los binarios y tags se crearán solo tras revisión y merge.
+> **La versión en código es 1.1.3 en `release/1.1.3`; la última versión PUBLICADA sigue siendo v1.1.2.** Los binarios y tags se crearán solo tras revisión y merge.
 
 | Plataforma | Archivo | Tamaño |
 |---|---|---|

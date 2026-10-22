@@ -245,6 +245,19 @@ pub async fn confirm_commit(
                 "{} (⚠️ Push skipped: invalid remote or branch name)",
                 final_message
             );
+        } else if !crate::git::current_branch_name(&path)
+            .await
+            .map(|b| b == push_branch)
+            .unwrap_or(false)
+        {
+            // AUD-035: nunca empujar una rama distinta de la configurada.
+            let actual = crate::git::current_branch_name(&path)
+                .await
+                .unwrap_or_else(|_| "(unknown)".to_string());
+            final_message = format!(
+                "{} (⚠️ Push skipped: current branch '{}' does not match configured push branch '{}')",
+                final_message, actual, push_branch
+            );
         } else if !crate::git::supports_git_config_env().await {
             final_message = format!(
                 "{} (⚠️ Push failed: Git >= 2.31 is required for secure credential passing)",

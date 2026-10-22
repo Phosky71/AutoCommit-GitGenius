@@ -1807,6 +1807,64 @@ async fn el_stderr_del_push_de_confirm_commit_incluye_causa_y_redacta() {
     clear_config_path_override();
 }
 
+// ---------- 8c. AUD-035: no empujar una rama distinta ----------
+
+#[tokio::test]
+async fn aud035_no_empuja_si_la_rama_actual_no_es_la_configurada() {
+    let _lock = test_lock().await;
+    let fx = fixture("aud035", false, 0, 30);
+    let repo = fx.repo.clone();
+    let repo_path = fx.repo_path();
+
+    tok_fake_token(&fx, "st-test-token-aud035");
+
+    let remoto = fx.tmp.path().join("remoto.git");
+    fs::create_dir_all(&remoto).unwrap();
+    git_ok(&remoto, &["init", "--bare", "-q"]);
+    git_ok(
+        &repo,
+        &["remote", "add", "origin", &remoto.to_string_lossy()],
+    );
+
+    // El repo está en `otra`, pero la configuración pide empujar `main`.
+    git_ok(&repo, &["switch", "-c", "otra"]);
+    fs::write(repo.join("rama.txt"), "trabajo en otra rama\n").unwrap();
+
+    let resultado = confirm_commit(
+        repo_path.clone(),
+        "feat: trabajo en otra rama".into(),
+        true,
+        false,
+        None,
+        fx.state(),
+    )
+    .await
+    .expect("confirm_commit no debe fallar por el desajuste de rama");
+
+    assert_eq!(commit_count(&repo), 2, "el commit local sí se crea");
+    assert!(
+        resultado.message.contains("Push skipped"),
+        "debe avisar que no se empujó: {}",
+        resultado.message
+    );
+    assert!(
+        resultado.message.contains("otra") && resultado.message.contains("main"),
+        "debe indicar rama actual y configurada: {}",
+        resultado.message
+    );
+    assert!(
+        mensaje_de_historial(&fx, &repo_path).contains("Push skipped"),
+        "el aviso debe quedar en el historial"
+    );
+    assert_eq!(
+        git_ok(&remoto, &["branch", "--format=%(refname:short)"]).trim(),
+        "",
+        "el remoto no debe recibir ninguna rama"
+    );
+
+    clear_config_path_override();
+}
+
 /// Fija el token de git (valor de prueba no real) en la configuración.
 fn tok_fake_token(fx: &Fixture, token: &str) {
     let state = fx.state();

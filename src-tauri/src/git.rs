@@ -425,6 +425,23 @@ fn es_fin_de_url(b: u8) -> bool {
 
 // ---------- CORE COMMIT LOGIC ----------
 
+/// AUD-035: rama actual (detached HEAD devuelve "HEAD"), para no empujar una
+/// rama distinta de la configurada.
+pub async fn current_branch_name(path: &str) -> Result<String> {
+    let out = run_git(
+        path,
+        ["rev-parse", "--abbrev-ref", "HEAD"],
+        &[],
+        GIT_DEFAULT_TIMEOUT,
+    )
+    .await
+    .map_err(|e| format!("Git branch error: {e}"))?;
+    if !out.status.success() {
+        return Err(format!("Git branch failed with exit code {}", out.status));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
 #[allow(clippy::too_many_arguments)]
 pub async fn run_commit_internal(
     path: &str,
@@ -708,6 +725,20 @@ pub async fn run_commit_internal(
             clean_message = format!(
                 "{} (⚠️ Push skipped: invalid remote or branch name)",
                 clean_message
+            );
+        } else if !current_branch_name(path)
+            .await
+            .map(|b| b == push_branch)
+            .unwrap_or(false)
+        {
+            // AUD-035: el push va por `push_branch`; si no es la rama actual,
+            // git empujaría otra cosa (o fallaría). No se empuja.
+            let actual = current_branch_name(path)
+                .await
+                .unwrap_or_else(|_| "(unknown)".to_string());
+            clean_message = format!(
+                "{} (⚠️ Push skipped: current branch '{}' does not match configured push branch '{}')",
+                clean_message, actual, push_branch
             );
         } else if !crate::git::supports_git_config_env().await {
             clean_message = format!(

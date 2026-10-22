@@ -324,10 +324,15 @@ pub async fn confirm_commit(
                 .map_err(|e| format!("Git push error: {}", e))?;
 
             if !push_out.status.success() {
-                final_message = format!(
-                    "{} (⚠️ Push failed: Check Token permissions)",
-                    final_message
-                );
+                // FIX AUD-018: la causa real del push, redactada ANTES de
+                // truncar para que el token/URL nunca se publique.
+                let causa = crate::git::stderr_resumen(&push_out, &git_token);
+                let causa = if causa.is_empty() {
+                    format!("git push failed (exit code {:?})", push_out.status.code())
+                } else {
+                    causa
+                };
+                final_message = format!("{} (⚠️ Push failed: {causa})", final_message);
             } else if tag_created {
                 // FIX AUD-005: solo se intenta el push del tag si su creación
                 // funcionó (la rama ya se pudo empujar)
@@ -341,7 +346,16 @@ pub async fn confirm_commit(
                         .map_err(|e| format!("Git push tag error: {}", e))?;
 
                     if !push_tag_out.status.success() {
-                        final_message = format!("{} (⚠️ Tag push failed)", final_message);
+                        let causa = crate::git::stderr_resumen(&push_tag_out, &git_token);
+                        let causa = if causa.is_empty() {
+                            format!(
+                                "git push tag failed (exit code {:?})",
+                                push_tag_out.status.code()
+                            )
+                        } else {
+                            causa
+                        };
+                        final_message = format!("{} (⚠️ Tag push failed: {causa})", final_message);
                     }
                 }
             }

@@ -1717,6 +1717,75 @@ async fn push_con_credenciales_previas_no_filtran_el_token_en_los_mensajes() {
     clear_config_path_override();
 }
 
+// ---------- 8b. AUD-018: push de confirm_commit con causa y redacción ----------
+
+#[tokio::test]
+async fn el_stderr_del_push_de_confirm_commit_incluye_causa_y_redacta() {
+    let _lock = test_lock().await;
+    let fx = fixture("aud018-confirm-push", false, 0, 30);
+    let repo = fx.repo.clone();
+    let repo_path = fx.repo_path();
+    let token = "st-test-token-31337";
+
+    tok_fake_token(&fx, token);
+
+    // Remoto local (bare) con un pre-receive que rechaza y escribe una causa
+    // reconocible. El mensaje del token y la URL con credenciales son
+    // sintéticos: el test exige que el mensaje los redacte.
+    let remoto_bare = fx.tmp.path().join("remoto-rechazo.git");
+    fs::create_dir_all(&remoto_bare).unwrap();
+    git_ok(&remoto_bare, &["init", "--bare", "-q"]);
+    let hooks = remoto_bare.join("hooks");
+    fs::create_dir_all(&hooks).unwrap();
+    fs::write(
+        hooks.join("pre-receive"),
+        "#!/bin/sh\n\
+         echo \"rechazo AUD-018: token=st-test-token-31337 https://usuario:st-test-token-31337@example.test/r.git\" >&2\n\
+         exit 1\n",
+    )
+    .unwrap();
+    git_ok(
+        &repo,
+        &["remote", "add", "origin", &remoto_bare.to_string_lossy()],
+    );
+
+    fs::write(repo.join("archivo.txt"), "cambio push rechazado\n").unwrap();
+    let resultado = confirm_commit(
+        repo_path.clone(),
+        "feat: push rechazado".into(),
+        true,
+        false,
+        None,
+        fx.state(),
+    )
+    .await
+    .expect("confirm_commit no debe fallar por el rechazo del push");
+
+    assert_eq!(commit_count(&repo), 2, "el commit local existe");
+    assert!(
+        resultado.message.contains("Push failed"),
+        "debe reportar el fallo del push: {}",
+        resultado.message
+    );
+    assert!(
+        resultado.message.contains("rechazo AUD-018"),
+        "debe incluir la causa real del hook: {}",
+        resultado.message
+    );
+    assert!(
+        !resultado.message.contains(token),
+        "nunca debe incluir el token: {}",
+        resultado.message
+    );
+    assert!(
+        !resultado.message.contains("usuario:") && !resultado.message.contains("usuario@"),
+        "nunca debe incluir la URL con credenciales: {}",
+        resultado.message
+    );
+
+    clear_config_path_override();
+}
+
 /// Fija el token de git (valor de prueba no real) en la configuración.
 fn tok_fake_token(fx: &Fixture, token: &str) {
     let state = fx.state();

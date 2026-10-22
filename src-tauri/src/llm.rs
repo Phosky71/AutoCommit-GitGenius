@@ -49,7 +49,7 @@ pub struct SecretFinding {
 
 /// Escanea un diff en busca de secretos verosímiles y de rutas sensibles.
 /// No registra ni devuelve el valor encontrado: solo el tipo y el fichero.
-/// Se usa únicamente antes de enviar diffs a proveedores que requieren API key.
+/// Se usa antes de enviar diffs fuera del equipo (API key o host remoto).
 pub fn scan_diff_for_secrets(diff: &str) -> Vec<SecretFinding> {
     let mut findings = Vec::new();
     let mut current_file = "(unknown)".to_string();
@@ -68,7 +68,7 @@ pub fn scan_diff_for_secrets(diff: &str) -> Vec<SecretFinding> {
             }
         }
 
-        if let Some(pattern) = secret_pattern_in_line(line) {
+        if let Some(pattern) = secret_pattern_in_line_chunked(line) {
             push_finding(&mut findings, pattern, &current_file);
         }
     }
@@ -84,7 +84,7 @@ pub fn secret_guard_message(findings: &[SecretFinding]) -> String {
         .collect::<Vec<_>>()
         .join(", ");
     format!(
-        "{} diff not sent to cloud LLM ({}). Review or remove the secret before enabling AI.",
+        "{} diff not sent off-device ({}). Review or remove the secret before enabling AI.",
         SECRET_GUARD_PREFIX, detalle
     )
 }
@@ -114,7 +114,11 @@ fn file_from_path_header(line: &str) -> Option<&str> {
 
 fn sensitive_file_pattern(file: &str) -> Option<&'static str> {
     let name = file.rsplit('/').next().unwrap_or(file).to_ascii_lowercase();
-    if name == ".env" || name.starts_with(".env.") {
+    let env_example = matches!(
+        name.as_str(),
+        ".env.example" | ".env.sample" | ".env.template" | ".env.dist"
+    );
+    if name == ".env" || (name.starts_with(".env.") && !env_example) {
         Some("sensitive .env file")
     } else if name.ends_with(".pem") || name.ends_with(".key") {
         Some("sensitive key file")
@@ -128,98 +132,262 @@ fn sensitive_file_pattern(file: &str) -> Option<&'static str> {
 }
 
 fn secret_pattern_in_line(line: &str) -> Option<&'static str> {
-    if line.contains("-----BEGIN") && line.contains("PRIVATE KEY-----") {
+    let lower = line.to_ascii_lowercase();
+    // Cubre la cabecera completa y también una línea suelta `PRIVATE KEY-----`
+    // cuando Git parte la cabecera PEM en dos líneas de diff.
+    if lower.contains("private key-----") {
         return Some("private key PEM block");
     }
-    if prefixed_token(line, "ghp_", 16) {
+    if prefixed_token(&lower, "ghp_", 16) {
         return Some("GitHub token (ghp_)");
     }
-    if prefixed_token(line, "github_pat_", 16) {
+    if prefixed_token(&lower, "github_pat_", 16) {
         return Some("GitHub fine-grained token (github_pat_)");
     }
-    if prefixed_token(line, "sk-", 16) {
+    if prefixed_token(&lower, "sk-", 16) {
         return Some("API secret key (sk-)");
     }
-    if prefixed_token(line, "akia", 12) {
+    if prefixed_token(&lower, "akia", 12) {
         return Some("AWS access key (AKIA)");
     }
-    if prefixed_token(line, "xox", 8) {
+    if prefixed_token(&lower, "xox", 8) {
         return Some("Slack token (xox)");
     }
-    if sensitive_assignment(line) {
+    if sensitive_assignment(&lower) {
         return Some("long secret assignment");
     }
     None
 }
 
-fn prefixed_token(line: &str, prefix: &str, min_tail: usize) -> bool {
-    let lower = line.to_ascii_lowercase();
-    let needle = prefix.to_ascii_lowercase();
+/// Recorre la línea en trozos de 8 KiB con 128 bytes de solape. Así una línea
+/// minificada de varios MB no dispara el coste y un secreto en el límite no se
+/// pierde. El solape es mayor que cualquier prefijo o nombre que buscamos.
+fn secret_pattern_in_line_chunked(line: &str) -> Option<&'static str> {
+    const CHUNK: usize = 8 * 1024;
+    const OVERLAP: usize = 128;
+
+    if line.len() <= CHUNK {
+        return secret_pattern_in_line(line);
+    }
+
     let mut start = 0;
-    while let Some(pos) = lower[start..].find(&needle) {
-        let at = start + pos;
-        let tail = &line[at + needle.len()..];
-        let count = tail
-            .chars()
-            .take_while(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
-            .count();
-        if count >= min_tail {
-            return true;
+    while start < line.len() {
+        let mut end = (start + CHUNK).min(line.len());
+        while end < line.len() && !line.is_char_boundary(end) {
+            end -= 1;
         }
-        start = at + needle.len();
+        if end <= start {
+            break;
+        }
+        if let Some(pattern) = secret_pattern_in_line(&line[start..end]) {
+            return Some(pattern);
+        }
+        if end == line.len() {
+            break;
+        }
+        let mut next = end.saturating_sub(OVERLAP);
+        while next > start && !line.is_char_boundary(next) {
+            next -= 1;
+        }
+        if next <= start {
+            next = end;
+        }
+        start = next;
+    }
+    None
+}
+
+fn is_token_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-')
+}
+
+fn prefixed_token(line: &str, prefix: &str, min_tail: usize) -> bool {
+    let bytes = line.as_bytes();
+    let needle = prefix.as_bytes();
+    if needle.is_empty() || bytes.len() < needle.len() + min_tail {
+        return false;
+    }
+
+    let mut i = 0;
+    while i + needle.len() <= bytes.len() {
+        if &bytes[i..i + needle.len()] == needle {
+            let mut j = i + needle.len();
+            while j < bytes.len() && is_token_byte(bytes[j]) {
+                j += 1;
+            }
+            if j - (i + needle.len()) >= min_tail {
+                return true;
+            }
+            i = j.max(i + 1);
+        } else {
+            i += 1;
+        }
     }
     false
 }
 
+fn is_identifier_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-')
+}
+
+fn is_value_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'=' | b'_' | b'.' | b'-')
+}
+
+/// Busca asignaciones `clave = valor`, `clave: valor` y JSON con clave
+/// entrecomillada. El nombre puede llevar cualquier prefijo/sufijo de
+/// identificador, de modo que `access_token` o `DB_PASSWORD` también cuentan.
 fn sensitive_assignment(line: &str) -> bool {
-    let lower = line.to_ascii_lowercase();
     let keys = [
-        "api_key", "api-key", "apikey", "secret", "token", "password",
+        "client_secret",
+        "client-secret",
+        "private_key",
+        "private-key",
+        "access_key",
+        "access-key",
+        "api_key",
+        "api-key",
+        "apikey",
+        "password",
+        "passwd",
+        "pwd",
+        "secret",
+        "token",
+        "auth",
     ];
+    let bytes = line.as_bytes();
+
     for key in keys {
-        let mut start = 0;
-        while let Some(pos) = lower[start..].find(key) {
-            let at = start + pos;
-            let boundary_ok = at == 0
-                || !matches!(
-                    lower.as_bytes()[at - 1],
-                    b'a'..=b'z' | b'0'..=b'9' | b'_' | b'-'
-                );
-            if !boundary_ok {
-                start = at + key.len();
-                continue;
+        let mut from = 0;
+        while let Some(pos) = line[from..].find(key) {
+            let at = from + pos;
+            let mut ident_end = at + key.len();
+            while ident_end < bytes.len() && is_identifier_byte(bytes[ident_end]) {
+                ident_end += 1;
             }
-            let mut j = at + key.len();
-            while j < line.len() && line.as_bytes()[j].is_ascii_whitespace() {
+
+            let mut j = ident_end;
+            while j < bytes.len() && bytes[j].is_ascii_whitespace() {
                 j += 1;
             }
-            if j < line.len() && line.as_bytes()[j] == b'=' {
+            if j < bytes.len() && matches!(bytes[j], b'"' | b'\'') {
                 j += 1;
-                while j < line.len() && line.as_bytes()[j].is_ascii_whitespace() {
+            }
+            while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+                j += 1;
+            }
+
+            if j < bytes.len() && matches!(bytes[j], b'=' | b':') {
+                j += 1;
+                while j < bytes.len() && bytes[j].is_ascii_whitespace() {
                     j += 1;
                 }
-                if j < line.len() && matches!(line.as_bytes()[j], b'"' | b'\'') {
+                if j < bytes.len() && matches!(bytes[j], b'"' | b'\'') {
                     j += 1;
                 }
-                let mut count = 0;
-                while j < line.len() {
-                    let b = line.as_bytes()[j];
-                    if b.is_ascii_whitespace()
-                        || matches!(b, b'"' | b'\'' | b',' | b';' | b'#' | b'}')
-                    {
-                        break;
-                    }
-                    count += 1;
+                let value_start = j;
+                if value_start < bytes.len()
+                    && matches!(bytes[value_start], b'$' | b'{' | b'<' | b'%' | b'(' | b')')
+                {
+                    from = at + key.len();
+                    continue;
+                }
+                while j < bytes.len() && is_value_byte(bytes[j]) {
                     j += 1;
                 }
-                if count >= 16 {
+                let next = bytes.get(j).copied();
+                let value = &line[value_start..j];
+                if value.len() >= 12
+                    && next != Some(b'(')
+                    && next != Some(b')')
+                    && value_looks_like_secret(value)
+                {
                     return true;
                 }
             }
-            start = at + key.len();
+            from = at + key.len();
         }
     }
     false
+}
+
+/// Umbral de entropía de Shannon: 3.0 bits/carácter. Se usa solo cuando el
+/// valor es de una sola clase (p. ej. solo letras); si mezcla letras, dígitos
+/// o símbolos basta con ≥12 caracteres. Así se detectan secretos sintéticos
+/// como `abcdefghijklmnop` sin bloquear valores repetitivos o marcadores.
+const MIN_SECRET_ENTROPY: f64 = 3.0;
+
+fn value_looks_like_secret(value: &str) -> bool {
+    if value.len() < 12 || value.contains('(') || value.contains(')') {
+        return false;
+    }
+    if matches!(
+        value.as_bytes().first().copied(),
+        Some(b'$' | b'{' | b'<' | b'%')
+    ) {
+        return false;
+    }
+
+    let lower = value.to_ascii_lowercase();
+    const ENV_MARKERS: &[&str] = &["process.env", "os.environ", "getenv", "env(", "config."];
+    if ENV_MARKERS.iter().any(|marker| lower.contains(marker)) {
+        return false;
+    }
+    const PLACEHOLDERS: &[&str] = &[
+        "your_",
+        "example",
+        "changeme",
+        "placeholder",
+        "xxxx",
+        "****",
+        "todo",
+        "null",
+        "none",
+        "true",
+        "false",
+    ];
+    if PLACEHOLDERS.iter().any(|marker| lower.contains(marker)) {
+        return false;
+    }
+
+    let mut letters = false;
+    let mut digits = false;
+    let mut symbols = false;
+    for b in value.bytes() {
+        if b.is_ascii_alphabetic() {
+            letters = true;
+        } else if b.is_ascii_digit() {
+            digits = true;
+        } else {
+            symbols = true;
+        }
+    }
+    if [letters, digits, symbols]
+        .iter()
+        .filter(|seen| **seen)
+        .count()
+        >= 2
+    {
+        return true;
+    }
+
+    shannon_entropy(value) >= MIN_SECRET_ENTROPY
+}
+
+fn shannon_entropy(value: &str) -> f64 {
+    let mut counts = [0usize; 256];
+    for b in value.bytes() {
+        counts[b as usize] += 1;
+    }
+    let len = value.len() as f64;
+    counts
+        .iter()
+        .filter(|count| **count > 0)
+        .map(|count| {
+            let p = *count as f64 / len;
+            -p * p.log2()
+        })
+        .sum()
 }
 
 // ---------- REQUEST / RESPONSE STRUCTS ----------
@@ -669,8 +837,102 @@ mod tests {
         let limpio = "diff --git a/src/app.js b/src/app.js\n+++ b/src/app.js\n@@ -1 +1 @@\n+const nombre = \"hola\";\n";
         assert!(scan_diff_for_secrets(limpio).is_empty());
         assert!(scan_diff_for_secrets("+api_key = short\n").is_empty());
-        // 15 caracteres: por debajo del umbral exigido
-        assert!(scan_diff_for_secrets("+token = abcdefghijklmno\n").is_empty());
+        // 11 caracteres: por debajo del mínimo de 12
+        assert!(scan_diff_for_secrets("+token = abcdefghijk\n").is_empty());
+        // 12 caracteres, pero entropía muy baja: no es un secreto verosímil
+        assert!(scan_diff_for_secrets("+token = aaaaaaaaaaaa\n").is_empty());
+    }
+
+    #[test]
+    fn aud022_detecta_nombres_y_formatos_ampliados() {
+        let valor = "Zx9Qw8Er7Ty6Ui5Op4";
+        let casos = [
+            format!("access_token = {valor}"),
+            format!("DB_PASSWORD: {valor}"),
+            format!("client_secret = \"{valor}\""),
+            format!("GITHUB_TOKEN={valor}"),
+            format!("apiKey: {valor}"),
+            format!("{{\"client_secret\": \"{valor}\"}}"),
+            format!("password: {valor}"),
+            format!("auth_token = {valor}"),
+        ];
+        for linea in casos {
+            let diff = format!(
+                "diff --git a/src/app.js b/src/app.js\n+++ b/src/app.js\n@@ -1 +1 @@\n+{linea}\n"
+            );
+            assert!(
+                !scan_diff_for_secrets(&diff).is_empty(),
+                "no se detectó la asignación {linea:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn aud022_no_bloquea_marcadores_referencias_ni_ejemplos() {
+        let casos = [
+            "+token = generateAuthenticationToken()\n",
+            "+password = os.environ[\"DB_PASSWORD\"]\n",
+            "+\"token\": \"${TOKEN}\"\n",
+            "+api_key: your_api_key_here\n",
+            "+const nombre = \"hola\"\n",
+            "+token = aaaaaaaaaaaa\n",
+        ];
+        for diff in casos {
+            assert!(
+                scan_diff_for_secrets(diff).is_empty(),
+                "falso positivo en {diff:?}"
+            );
+        }
+
+        let ejemplo = "diff --git a/.env.example b/.env.example\n+++ b/.env.example\n@@ -0,0 +1 @@\n+SAFE=1\n";
+        assert!(scan_diff_for_secrets(ejemplo).is_empty());
+        let produccion = "diff --git a/.env.production b/.env.production\n+++ b/.env.production\n@@ -0,0 +1 @@\n+SAFE=1\n";
+        assert!(!scan_diff_for_secrets(produccion).is_empty());
+    }
+
+    #[test]
+    fn aud022_detecta_pem_partido_y_rutas_sensibles() {
+        let partido =
+            "diff --git a/key.txt b/key.txt\n+++ b/key.txt\n@@ -1 +1 @@\n+PRIVATE KEY-----\n";
+        assert!(scan_diff_for_secrets(partido)
+            .iter()
+            .any(|f| f.pattern == "private key PEM block"));
+        for ruta in [".env.sample", ".env.template", ".env.dist"] {
+            let diff =
+                format!("diff --git a/{ruta} b/{ruta}\n+++ b/{ruta}\n@@ -0,0 +1 @@\n+SAFE=1\n");
+            assert!(scan_diff_for_secrets(&diff).is_empty(), "{ruta}");
+        }
+    }
+
+    #[test]
+    fn aud022_escaneo_de_lineas_y_diffs_grandes_es_lineal() {
+        use std::time::{Duration, Instant};
+
+        let mut linea_larga = String::with_capacity(5 * 1024 * 1024 + 2);
+        linea_larga.push('+');
+        linea_larga.push_str(&"a".repeat(5 * 1024 * 1024));
+        linea_larga.push('\n');
+        let inicio = Instant::now();
+        assert!(scan_diff_for_secrets(&linea_larga).is_empty());
+        assert!(
+            inicio.elapsed() < Duration::from_secs(5),
+            "línea de 5 MB: {:?}",
+            inicio.elapsed()
+        );
+
+        let mut diff_grande = String::with_capacity(20 * 1024 * 1024 + 40);
+        for _ in 0..20 {
+            diff_grande.push('+');
+            diff_grande.push_str(&"b".repeat(1024 * 1024));
+            diff_grande.push('\n');
+        }
+        let inicio = Instant::now();
+        assert!(scan_diff_for_secrets(&diff_grande).is_empty());
+        assert!(
+            inicio.elapsed() < Duration::from_secs(5),
+            "diff de 20 MB: {:?}",
+            inicio.elapsed()
+        );
     }
 
     #[test]
@@ -699,6 +961,28 @@ mod tests {
         .unwrap_err();
         assert!(error.starts_with(SECRET_GUARD_PREFIX), "{error}");
         assert!(!error.contains("abcdefghijklmnop"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn aud039_custom_con_clave_o_endpoint_remoto_bloquea_antes_de_la_red() {
+        let diff = "+access_token = Zx9Qw8Er7Ty6Ui5Op4\n";
+        for (base_url, api_key) in [
+            ("http://127.0.0.1:9/v1", "st-fake-api-key"),
+            ("https://api.example.test/v1", ""),
+        ] {
+            let error = ask_llm_if_ready(
+                &LlmProvider::Custom,
+                base_url,
+                "test-model",
+                api_key,
+                512,
+                diff,
+            )
+            .await
+            .unwrap_err();
+            assert!(error.starts_with(SECRET_GUARD_PREFIX), "{error}");
+            assert!(!error.contains("Zx9Qw8Er7Ty6Ui5Op4"), "{error}");
+        }
     }
 
     // ---------- AUD-021: max_tokens y 429 ----------

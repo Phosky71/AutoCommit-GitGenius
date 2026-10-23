@@ -1,0 +1,177 @@
+diff --git a/.gitea/workflows/release.yml b/.gitea/workflows/release.yml
+new file mode 100644
+index 0000000..d04ebca
+--- /dev/null
++++ b/.gitea/workflows/release.yml
+@@ -0,0 +1,118 @@
++name: Release (Gitea)
++
++on:
++  push:
++    tags:
++      - 'v*'
++  workflow_dispatch:
++
++permissions:
++  contents: read
++
++jobs:
++  release:
++    # Mismo runner que runner-test.yml. Gitea puede ignorar `permissions`;
++    # la autorización real de publicación es RELEASE_TOKEN.
++    runs-on: ubuntu-latest
++    permissions:
++      contents: write
++    timeout-minutes: 60
++    env:
++      CI: true
++
++    steps:
++      - name: Checkout
++        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
++
++      - name: Configurar identidad Git para tests
++        run: |
++          git config --global user.name "CI"
++          git config --global user.email "ci@example.com"
++
++      - name: Instalar Node.js 20
++        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
++        with:
++          node-version: '20'
++
++      - name: Instalar dependencias del frontend
++        run: npm ci
++
++      - name: Instalar Rust 1.99.1 (MSRV 1.88.0)
++        run: |
++          rustup toolchain install 1.99.1 --profile minimal
++          rustup component add rustfmt clippy --toolchain 1.99.1
++          rustup default 1.99.1
++          rustc --version
++          cargo --version
++
++      - name: Validar versiones y tag
++        env:
++          # En workflow_dispatch no hay tag y el script omite la comparación.
++          RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || '' }}
++        run: node scripts/validate-versions.cjs
++
++      - name: cargo fmt --check
++        working-directory: src-tauri
++        run: cargo fmt --check
++
++      - name: cargo clippy
++        working-directory: src-tauri
++        run: cargo clippy --all-targets --locked -- -D warnings
++
++      - name: cargo test
++        working-directory: src-tauri
++        run: cargo test --locked
++
++      - name: Construir ejecutable Linux
++        # El ejecutable se publica siempre; el .deb es opcional.
++        run: npm run build -- --no-bundle -- --locked
++
++      - name: Intentar generar instalador .deb (opcional)
++        continue-on-error: true
++        run: npm run build -- --bundles deb -- --locked
++
++      - name: Preparar artefactos y SHA256SUMS.txt
++        shell: bash
++        run: |
++          set -euo pipefail
++          VERSION="$(node -p "require('./package.json').version")"
++          mkdir -p dist
++          cp "src-tauri/target/release/auto_commit_app" "dist/AutoCommit-${VERSION}-linux-x86_64"
++
++          TAR_ITEMS=(auto_commit_app)
++          if [ -d "src-tauri/target/release/icons" ]; then
++            TAR_ITEMS+=(icons)
++          fi
++          tar -C "src-tauri/target/release" -czf "dist/AutoCommit-${VERSION}-linux-x86_64.tar.gz" "${TAR_ITEMS[@]}"
++
++          shopt -s nullglob
++          debs=(src-tauri/target/release/bundle/deb/*.deb)
++          rpms=(src-tauri/target/release/bundle/rpm/*.rpm)
++          appimages=(src-tauri/target/release/bundle/appimage/*.AppImage)
++          if [ ${#debs[@]} -gt 0 ]; then cp "${debs[@]}" dist/; fi
++          if [ ${#rpms[@]} -gt 0 ]; then cp "${rpms[@]}" dist/; fi
++          if [ ${#appimages[@]} -gt 0 ]; then cp "${appimages[@]}" dist/; fi
++
++          rm -f dist/SHA256SUMS.txt
++          (cd dist && find . -maxdepth 1 -type f ! -name SHA256SUMS.txt -printf '%f\n' | sort | xargs sha256sum > SHA256SUMS.txt)
++          ls -l dist
++          cat dist/SHA256SUMS.txt
++
++      - name: Publicar release en Gitea
++        # Solo en push de tag; workflow_dispatch nunca publica.
++        if: startsWith(github.ref, 'refs/tags/v')
++        uses: actions/gitea-release-action@5a83c90484ef4355121df5eb60558c8ce66e81ac # v1.3.7
++        with:
++          # RELEASE_TOKEN lo crea el propietario. Si no existe, se usa el token
++          # efímero del workflow; nunca se imprime ni se pasa por argv.
++          token: ${{ secrets.RELEASE_TOKEN || github.token }}
++          tag_name: ${{ github.ref_name }}
++          name: AutoCommit ${{ github.ref_name }}
++          body: |
++            Release automática de AutoCommit ${{ github.ref_name }}.
++            Incluye el ejecutable Linux y, si el runner pudo generarlo, el instalador .deb.
++            Verifica los artefactos con SHA256SUMS.txt.
++          files: |
++            dist/*
++          draft: false
++          prerelease: false
+diff --git a/docs/development.md b/docs/development.md
+index 05200b4..113319a 100644
+--- a/docs/development.md
++++ b/docs/development.md
+@@ -22,3 +22,14 @@ El instalador resultante se genera en `src-tauri/target/release/bundle/`.
+-1. Bump de versión en **dos sitios**: `package.json` y `src-tauri/tauri.conf.json` (deben coincidir; son la fuente del nombre de los binarios).
+-2. `git tag vX.Y.Z && git push origin vX.Y.Z`.
+-3. GitHub Actions (`.github/workflows/release.yml`, `tauri-apps/tauri-action`) construye automáticamente Windows (NSIS + MSI), macOS (dmg + app.tar.gz, Apple Silicon) y Linux (AppImage/deb/rpm) y publica el release.
++Hay dos flujos independientes:
++
++### Gitea Actions (activo)
++
++1. Bump de versión en `package.json`, `src-tauri/tauri.conf.json` y `src-tauri/Cargo.toml` (deben coincidir; son la fuente del nombre de los binarios).
++2. Crea y sube un tag `vX.Y.Z` o el formato histórico `v.X.Y.Z`; también puedes ejecutar `workflow_dispatch` para ensayar sin publicar.
++3. `.gitea/workflows/release.yml` usa el runner `ubuntu-latest` (el mismo que `runner-test.yml`), instala Node 20 y Rust 1.99.1 (MSRV 1.88.0), valida versiones, ejecuta `cargo fmt --check`, `cargo clippy --all-targets --locked -- -D warnings` y `cargo test --locked`, construye el ejecutable Linux y, si el runner puede, un `.deb`; genera `SHA256SUMS.txt` y publica con `gitea-release-action`.
++4. El secreto `RELEASE_TOKEN` (sin prefijos `GITEA_`/`GITHUB_`) debe tener permiso de escritura sobre releases. Si no existe, el workflow intenta `github.token`; Gitea puede ignorar `permissions`, así que el token explícito es la vía recomendada.
++5. `workflow_dispatch` solo construye y valida; el paso de publicación se ejecuta únicamente en tags `v*`.
++6. El runner Linux no usa NSIS/WiX. Si no puede generar el `.deb`, el workflow continúa con el ejecutable y el `.tar.gz`; los instaladores Windows siguen reservados al flujo de GitHub.
++
++### GitHub Releases (conservado, sin cambios)
++
++`.github/workflows/release.yml` sigue usando `tauri-apps/tauri-action` para construir Windows (NSIS + MSI), macOS (dmg + app.tar.gz, Apple Silicon) y Linux (AppImage/deb/rpm) y publicar el release. No se modifica en este cambio.
+@@ -28 +39 @@ El instalador resultante se genera en `src-tauri/target/release/bundle/`.
+-`.gitea/workflows/runner-test.yml` es solo un smoke test del runner de Gitea Actions del servidor; el pipeline real de releases es GitHub Actions.
++`.gitea/workflows/runner-test.yml` es solo un smoke test del runner de Gitea Actions del servidor. `.gitea/workflows/release.yml` es el release activo de Gitea; GitHub Actions se conserva para uso futuro.
+@@ -63 +74 @@ AutoCommit-GitGenius/
+-- Tests: suite Rust en `src-tauri` (`cargo test --locked`, 90 tests); la UI se verifica manualmente con `npm run dev` y dry run.
++- Tests: suite Rust en `src-tauri` (`cargo test --locked`, 91 tests); la UI se verifica manualmente con `npm run dev` y dry run.
+@@ -73 +84 @@ AutoCommit-GitGenius/
+-El workflow `.github/workflows/ci.yml` se ejecuta en `pull_request` y en `push` a `master`:
++El workflow `.github/workflows/ci.yml` se ejecuta en `pull_request` y en `push` a `master`; `.gitea/workflows/release.yml` es el flujo de release activo de Gitea Actions (tags `v*` y `workflow_dispatch`, sin publicación en ramas):
+@@ -85 +96 @@ Los workflows fijan las actions por SHA (con comentario de versión) y la toolch
+-`.gitea/workflows/runner-test.yml` es solo un smoke test manual (`workflow_dispatch`) del runner de Gitea Actions.
++`.gitea/workflows/runner-test.yml` es solo un smoke test manual (`workflow_dispatch`) del runner de Gitea Actions. `.gitea/workflows/release.yml` usa el mismo `runs-on` (`ubuntu-latest`), publica únicamente con `RELEASE_TOKEN`/`github.token` y no ejecuta código de pull requests externos.
+diff --git a/scripts/validate-versions.cjs b/scripts/validate-versions.cjs
+index df682fe..61dbc50 100644
+--- a/scripts/validate-versions.cjs
++++ b/scripts/validate-versions.cjs
+@@ -31,3 +31,11 @@ const version = [...distinct][0];
+-const tag = process.env.GITHUB_REF_NAME || '';
+-if (tag && tag.startsWith('v')) {
+-  if (tag !== 'v' + version) {
++
++// Acepta el formato actual (v1.2.3) y el histórico (v.1.0.9). El tag se
++// valida solo cuando el workflow lo pasa explícitamente o cuando GITHUB_REF
++// apunta a un tag; workflow_dispatch no debe comparar contra una rama.
++const ref = process.env.GITHUB_REF || '';
++const refName = process.env.GITHUB_REF_NAME || '';
++const tag = (process.env.RELEASE_TAG || '').trim()
++  || (ref.startsWith('refs/tags/') ? (refName || ref.slice('refs/tags/'.length)) : '');
++const normalizedTag = tag.replace(/^v\./, 'v');
++if (normalizedTag && normalizedTag.startsWith('v')) {
++  if (normalizedTag !== 'v' + version) {

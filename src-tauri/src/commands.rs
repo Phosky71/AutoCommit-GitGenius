@@ -921,19 +921,24 @@ pub async fn open_url(url: String) -> crate::config::Result<()> {
         return Err("open_url only accepts http:// and https:// URLs".into());
     }
 
-    // En Windows usa rundll32 que es seguro y no abre ventanas de consola
+    // AUD-007: migración a tokio::process para no bloquear el runtime async.
+    // spawn desprendido (detached) para que no espere a que el navegador cierre.
     #[cfg(target_os = "windows")]
-    let _ = std::process::Command::new("rundll32")
-        .args(["url.dll,FileProtocolHandler", &url])
-        .spawn();
+    {
+        let _ = tokio::process::Command::new("rundll32")
+            .args(["url.dll,FileProtocolHandler", &url])
+            .spawn();
+    }
 
-    // En macOS usa el comando 'open'
     #[cfg(target_os = "macos")]
-    let _ = std::process::Command::new("open").arg(&url).spawn();
+    {
+        let _ = tokio::process::Command::new("open").arg(&url).spawn();
+    }
 
-    // En Linux usa 'xdg-open'
     #[cfg(target_os = "linux")]
-    let _ = std::process::Command::new("xdg-open").arg(&url).spawn();
+    {
+        let _ = tokio::process::Command::new("xdg-open").arg(&url).spawn();
+    }
 
     Ok(())
 }

@@ -963,12 +963,12 @@ async fn save_settings_no_sobrescribe_el_estado_del_timer() {
         assert_eq!(c.smart_mode, SmartMode::Always);
         assert_eq!(c.smart_threshold_lines, 15);
         assert!(c.human_in_the_loop);
-        assert_eq!(c.git_token, "token-nuevo");
+        // AUD-024: git_token se guarda en llavero; en memoria se limpia al recibir Some
+        assert_eq!(c.git_token, "", "git_token se guarda en llavero, no en JSON");
+        // AUD-024: api_key con None se conserva EN MEMORIA para uso inmediato,
+        // pero NO se persiste en JSON (va al llavero si se pasó Some)
+        assert_eq!(c.llm_api_key, "clave-existente", "api_key con None se conserva en memoria");
         assert_eq!(c.theme, "light");
-        assert_eq!(
-            c.llm_api_key, "clave-existente",
-            "api_key con None se conserva"
-        );
 
         // El estado del timer NO se toca (regresión de AUD-010)
         assert_eq!(c.repos.len(), 1, "repos no debe desaparecer");

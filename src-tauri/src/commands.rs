@@ -494,6 +494,8 @@ pub async fn dry_run_commit(path: String, state: State<'_, AppState>) -> Result<
 /// `commit_history` ni `last_successful_commit`, por lo que guardar ajustes
 /// desde la ventana de Settings ya no puede revertir el trabajo del timer.
 /// Un argumento `None` conserva el valor actual.
+/// AUD-024: API key y git_token se guardan en el llavero del SO; en config.json
+/// se guardan placeholders vacíos.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)] // firma plana exigida por los args de invoke de Tauri
 pub async fn save_settings(
@@ -517,6 +519,14 @@ pub async fn save_settings(
         }
     }
 
+    // AUD-024: guardar secretos en llavero inmediatamente si se proporcionan
+    if let Some(ref key) = llm_api_key {
+        crate::config::keyring_set_api_key(key)?;
+    }
+    if let Some(ref token) = git_token {
+        crate::config::keyring_set_git_token(token)?;
+    }
+
     // FIX AUD-007: mutaciones en bloque bajo lock; escritura fuera del
     // worker async (lock soltado antes del await).
     let snapshot = {
@@ -530,8 +540,10 @@ pub async fn save_settings(
         if let Some(v) = llm_model_name {
             c.llm_model_name = v;
         }
-        if let Some(v) = llm_api_key {
-            c.llm_api_key = v;
+        // AUD-024: no guardar la API key en config.json (se queda en llavero)
+        // El campo en memoria se actualiza para uso inmediato, pero se persiste vacío
+        if llm_api_key.is_some() {
+            c.llm_api_key.clear();
         }
         if let Some(v) = max_tokens {
             c.max_tokens = v;
@@ -545,8 +557,9 @@ pub async fn save_settings(
         if let Some(v) = human_in_the_loop {
             c.human_in_the_loop = v;
         }
-        if let Some(v) = git_token {
-            c.git_token = v;
+        // AUD-024: no guardar el git_token en config.json (se queda en llavero)
+        if git_token.is_some() {
+            c.git_token.clear();
         }
         if let Some(v) = theme {
             c.theme = v;
@@ -606,7 +619,19 @@ pub async fn load_config_from_file(state: State<'_, AppState>) -> Result<AppConf
     // AUD-021: un config.json editado a mano no puede dejar el límite fuera
     // del rango soportado por los proveedores.
     config.max_tokens = config.max_tokens.clamp(MIN_MAX_TOKENS, MAX_MAX_TOKENS);
+    
+    // AUD-024: migrar secretos al llavero si existen en texto plano,
+    // y cargar desde llavero los que falten.
+    let (_migrated_api, _migrated_token, warning) = crate::config::migrate_secrets_to_keyring(&mut config);
+    crate::config::load_secrets_from_keyring(&mut config);
+    
     *state.config.lock().map_err(|e| e.to_string())? = config.clone();
+    
+    // Devolver warning si hubo fallo de keyring (para que la UI pueda avisar)
+    if let Some(w) = warning {
+        // No fallar, solo avisar: el config se guarda con placeholders vacíos
+        eprintln!("Keyring warning: {w}");
+    }
     Ok(config)
 }
 

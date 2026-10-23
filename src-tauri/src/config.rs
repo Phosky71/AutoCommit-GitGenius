@@ -8,6 +8,8 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use keyring::Entry;
+
 pub type Result<T> = std::result::Result<T, String>;
 
 // ---------- PROVIDERS ----------
@@ -503,6 +505,103 @@ pub fn apply_history_entry(config: &mut AppConfig, entry: CommitHistoryEntry) {
     }
 
     config.last_successful_commit = now_unix();
+}
+
+// ---------- KEYRING (AUD-024) ----------
+
+const KEYRING_SERVICE: &str = "auto-commit-app";
+
+/// Clave del llavero para la API key del LLM.
+fn keyring_api_key_entry() -> Entry {
+    Entry::new(KEYRING_SERVICE, "llm_api_key")
+}
+
+/// Clave del llavero para el Git token.
+fn keyring_git_token_entry() -> Entry {
+    Entry::new(KEYRING_SERVICE, "git_token")
+}
+
+/// Guarda la API key en el llavero del SO. Si falla, devuelve error pero no hace panic.
+pub fn keyring_set_api_key(key: &str) -> Result<()> {
+    let entry = keyring_api_key_entry();
+    if key.is_empty() {
+        let _ = entry.delete_password();
+        Ok(())
+    } else {
+        entry.set_password(key).map_err(|e| format!("Keyring set api_key error: {e}"))
+    }
+}
+
+/// Obtiene la API key del llavero del SO. Si no existe o falla, devuelve String vacía.
+pub fn keyring_get_api_key() -> String {
+    let entry = keyring_api_key_entry();
+    entry.get_password().map_err(|e| format!("Keyring get api_key error: {e}")).unwrap_or_default()
+}
+
+/// Guarda el Git token en el llavero del SO. Si falla, devuelve error pero no hace panic.
+pub fn keyring_set_git_token(token: &str) -> Result<()> {
+    let entry = keyring_git_token_entry();
+    if token.is_empty() {
+        let _ = entry.delete_password();
+        Ok(())
+    } else {
+        entry.set_password(token).map_err(|e| format!("Keyring set git_token error: {e}"))
+    }
+}
+
+/// Obtiene el Git token del llavero del SO. Si no existe o falla, devuelve String vacía.
+pub fn keyring_get_git_token() -> String {
+    let entry = keyring_git_token_entry();
+    entry.get_password().map_err(|e| format!("Keyring get git_token error: {e}")).unwrap_or_default()
+}
+
+/// Migra secretos desde config.json al llavero del SO.
+/// Devuelve (api_key_migrated, git_token_migrated, error_msg_if_any).
+/// Si el llavero no está disponible, deja los secretos en config.json y avisa.
+pub fn migrate_secrets_to_keyring(config: &mut AppConfig) -> (bool, bool, Option<String>) {
+    let mut api_key_migrated = false;
+    let mut git_token_migrated = false;
+    let mut warning = None;
+
+    // Intentar migrar API key
+    if !config.llm_api_key.is_empty() {
+        match keyring_set_api_key(&config.llm_api_key) {
+            Ok(()) => {
+                config.llm_api_key.clear();
+                api_key_migrated = true;
+            }
+            Err(e) => {
+                warning = Some(format!("Keyring unavailable for API key (fallback to file): {e}"));
+            }
+        }
+    }
+
+    // Intentar migrar Git token
+    if !config.git_token.is_empty() {
+        match keyring_set_git_token(&config.git_token) {
+            Ok(()) => {
+                config.git_token.clear();
+                git_token_migrated = true;
+            }
+            Err(e) => {
+                warning = Some(format!("Keyring unavailable for Git token (fallback to file): {e}"));
+            }
+        }
+    }
+
+    (api_key_migrated, git_token_migrated, warning)
+}
+
+/// Carga secretos desde el llavero al config en memoria (no persiste en JSON).
+/// Se llama al arrancar la app para poblar los campos en memoria.
+pub fn load_secrets_from_keyring(config: &mut AppConfig) {
+    // Solo cargar si el campo en JSON está vacío (placeholder)
+    if config.llm_api_key.is_empty() {
+        config.llm_api_key = keyring_get_api_key();
+    }
+    if config.git_token.is_empty() {
+        config.git_token = keyring_get_git_token();
+    }
 }
 
 #[cfg(test)]

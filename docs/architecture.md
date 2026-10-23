@@ -77,7 +77,7 @@ La escritura es atómica (tmp + rename) y los campos añadidos con posterioridad
 
 - **Git**: se usa el binario `git` del sistema vía procesos hijo (no libgit2).
 - **LLM**: endpoint compatible con OpenAI `/chat/completions` para todos los proveedores excepto Anthropic (API `/messages` propia). Los proveedores y defaults están en `config.rs::LlmProvider`.
-- **CI/CD**: GitHub Actions (`tauri-apps/tauri-action`, `.github/workflows/release.yml`) construye y publica los binarios de Windows/macOS/Linux al pushear un tag `v*`. Hay además un smoke test del runner de Gitea Actions en `.gitea/workflows/runner-test.yml`.
+- **CI/CD**: GitHub Actions (`tauri-apps/tauri-action`, `.github/workflows/release.yml`) construye y publica los binarios de Windows/macOS/Linux al pushear un tag `v*`; se conserva, pero no se ha probado con el código actual. El release 1.1.3 está aplazado hasta configurar Gitea. Gitea Actions mantiene un smoke test manual en `.gitea/workflows/runner-test.yml` y un borrador de release inactivo en `docs/ci/gitea-release-wip.patch`.
 
 ## Seguridad
 

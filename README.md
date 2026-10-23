@@ -89,7 +89,7 @@ The application supports **multiple repositories simultaneously**, each with its
 
 The latest published release is **v1.1.2**, available for Windows, macOS and Linux:
 
-> **Code version is 1.1.3 on `release/1.1.3`; the latest PUBLISHED release is still v1.1.2.** Binaries and tags will be created only after review and merge.
+> **Code version is 1.1.3 and the annotated tag `v1.1.3` exists on the remote. The latest PUBLISHED release is still v1.1.2.** The 1.1.3 release is deferred until the Gitea environment is configured; the Windows 1.1.3 binaries are built locally and are not published.
 
 | Platform | File | Size |
 |---|---|---|
@@ -452,23 +452,16 @@ AutoCommit-GitGenius/
 
 ## Known issues and roadmap
 
-This project is actively developed. The following issues are currently known and tracked in [`TODOLIST.MD`](TODOLIST.MD):
+The project is closed at **v1.1.3 in code**. An annotated `v1.1.3` tag exists on the remote, but no 1.1.3 release has been published. The latest **published** binaries remain **v1.1.2**, and the download table above still points only to that release.
 
-| Status | Issue |
+| Status | Item |
 |---|---|
-| Done | Async Git execution — `std::process::Command` calls in `git.rs` and `commands.rs` migrated to `tokio::process::Command` (`run_git` helper, timeouts, `kill_on_drop`); config persistence moved to `spawn_blocking`. Long operations (e.g. `git push`) no longer block the UI (AUD-007). |
-| Resolved in v1.1.3 (pending publication) | Push and commit errors include redacted `stderr`; when `stderr` is empty the exit code is shown instead of an opaque failure (AUD-018). |
-| Resolved in v1.1.3 (pending publication) | Best-effort secret guard before off-device LLM calls; detected diffs fall back to the heuristic message, the AI trigger emits an `ai-secret-guard` event, and Settings warns when a provider would send off-device (AUD-022/AUD-039). |
-| Resolved in v1.1.3 (pending publication) | `max_tokens` is configurable (64–4096, default 512); HTTP 429 responses respect a `Retry-After` value bounded to 3600 seconds without retry loops (AUD-021). |
-| Resolved in v1.1.3 (pending publication) | The commit and local tag are always created; push of branch and tag is skipped when `HEAD` differs from the configured push branch; the result and history explain why (AUD-035). |
-| Resolved in v1.1.3 (pending publication) | Dry run on a repository without `HEAD` includes untracked files through a temporary index (AUD-017). |
-| Resolved in v1.1.3 (pending publication) | Frontend robustness: delegated empty-state action, unescaped branch labels fixed, and a visible banner when the Tauri bridge is unavailable (AUD-027/028/029). |
-| Resolved in v1.1.3 (pending publication) | Repository validation accepts `.git` directories, `.git` files (worktrees/submodules), and bare repositories; remote listing hides only the symbolic `<remote>/HEAD` line (AUD-030/033). |
-| Resolved in v1.1.3 (pending publication) | CSV export uses the same newest-first order as the history UI (AUD-031). |
-| Resolved in v1.1.3 (pending publication) | Removed unused `get_masked_api_key`, `mask_api_key`, and `stop_auto_commit`; legacy serialized `AppConfig` fields are retained for backward compatibility (AUD-026). |
+| Done in code (v1.1.3) | Audit closure for AUD-001–AUD-023 and AUD-025–AUD-037, covering commit/HITL flow, LLM robustness, security, async Git and CI/build debt. Test suite: 117 tests. Per-area summary in `docs/project-state.md`. |
 | Deferred to v1.2.0 | OS keyring storage for API keys and `git_token`; the local config remains plain text until then (AUD-024). |
+| Pending publication | v1.1.3 binaries: Windows installers are built locally (`dist-local/`, not versioned) but not published. The Gitea release is postponed; GitHub publication only after macOS/Linux testing and a first `ci.yml` pass. |
+| Optional | Automated Gitea release workflow; code-signing binaries; screenshots; direct test of atomic `persist_config`; local `cargo audit` and `npm audit`. |
 
-> Previously known issues (API key persistence, timer logic, commit history accuracy) were fixed across the v1.1.x releases. Items marked “pending publication” are implemented on `fix/v1.1.3` but are not part of the published v1.1.2 binaries.
+> No item marked “Done in code” is part of the published v1.1.2 binaries. The 1.1.3 tag does not include `CHANGELOG.md`; the changelog was added later on `master`.
 
 ---
 
@@ -536,7 +529,7 @@ La aplicación soporta **múltiples repositorios simultáneamente**, cada uno co
 
 La última versión publicada es **v1.1.2**, disponible para Windows, macOS y Linux:
 
-> **La versión en código es 1.1.3 en `release/1.1.3`; la última versión PUBLICADA sigue siendo v1.1.2.** Los binarios y tags se crearán solo tras revisión y merge.
+> **La versión en código es 1.1.3 y el tag anotado `v1.1.3` existe en el remoto. La última versión PUBLICADA sigue siendo v1.1.2.** La release 1.1.3 está aplazada hasta configurar el entorno de Gitea; los binarios 1.1.3 de Windows se generan en local y no están publicados.
 
 | Plataforma | Archivo | Tamaño |
 |---|---|---|
@@ -878,23 +871,16 @@ AutoCommit-GitGenius/
 
 ## Problemas conocidos y hoja de ruta
 
-Este proyecto está en desarrollo activo. Los siguientes problemas son conocidos y están registrados en [`TODOLIST.MD`](TODOLIST.MD):
+El proyecto queda cerrado en **v1.1.3 en código**. El tag anotado `v1.1.3` existe en el remoto, pero no se ha publicado ninguna release 1.1.3. Los binarios **publicados** siguen siendo los de **v1.1.2**, y la tabla de descarga anterior sigue apuntando solo a esa versión.
 
-| Estado | Problema |
+| Estado | Elemento |
 |---|---|
-| Hecho | Ejecución de Git asíncrona — llamadas con `std::process::Command` en `git.rs` y `commands.rs` migradas a `tokio::process::Command` (helper `run_git`, timeouts, `kill_on_drop`); persistencia en `spawn_blocking`. Las operaciones largas (p. ej. `git push`) ya no bloquean la UI (AUD-007). |
-| Resuelto en v1.1.3 (pendiente de publicar) | Los errores de push y commit incluyen `stderr` redactado; si `stderr` está vacío se muestra el código de salida en lugar de un fallo opaco (AUD-018). |
-| Resuelto en v1.1.3 (pendiente de publicar) | Guarda best-effort de secretos antes de llamar a proveedores off-device; si detecta un diff sensible usa el mensaje heurístico, el smart trigger emite `ai-secret-guard` y Settings avisa cuando el envío es off-device (AUD-022/AUD-039). |
-| Resuelto en v1.1.3 (pendiente de publicar) | `max_tokens` configurable (64–4096, por defecto 512); las respuestas HTTP 429 respetan `Retry-After` acotado a 3600 s sin bucles de reintento (AUD-021). |
-| Resuelto en v1.1.3 (pendiente de publicar) | El commit y el tag local se crean siempre; el push de rama y tag se omite cuando `HEAD` difiere de la branch de push configurada; el resultado y el historial explican el motivo (AUD-035). |
-| Resuelto en v1.1.3 (pendiente de publicar) | El dry run sin `HEAD` incluye archivos untracked mediante un índice temporal (AUD-017). |
-| Resuelto en v1.1.3 (pendiente de publicar) | Robustez frontend: acción delegada del estado vacío, escape correcto de la branch y banner visible cuando falta el bridge de Tauri (AUD-027/028/029). |
-| Resuelto en v1.1.3 (pendiente de publicar) | La validación acepta `.git` directorio, `.git` archivo (worktrees/submódulos) y repos bare; el listado remoto oculta solo la línea simbólica `<remoto>/HEAD` (AUD-030/033). |
-| Resuelto en v1.1.3 (pendiente de publicar) | La exportación CSV usa el mismo orden (más reciente primero) que la UI de historial (AUD-031). |
-| Resuelto en v1.1.3 (pendiente de publicar) | Eliminados `get_masked_api_key`, `mask_api_key` y `stop_auto_commit` sin uso; los campos legacy serializados de `AppConfig` se conservan por compatibilidad (AUD-026). |
+| Hecho en código (v1.1.3) | Cierre de auditoría de AUD-001–AUD-023 y AUD-025–AUD-037: flujo de commit/HITL, robustez del LLM, seguridad, Git asíncrono y deuda de CI/build. Suite: 117 tests. Resumen por área en `docs/project-state.md`. |
 | Diferido a v1.2.0 | Almacenamiento de API keys y `git_token` en el keyring del sistema; el config local sigue en texto plano hasta entonces (AUD-024). |
+| Pendiente de publicación | Binarios 1.1.3: los instaladores de Windows se generan en local (`dist-local/`, no versionado) pero no se publican. La release de Gitea está aplazada; la publicación en GitHub solo tras probar macOS/Linux y una primera pasada de `ci.yml`. |
+| Opcional | Release automática en Gitea; firmar binarios; capturas de pantalla; test directo de `persist_config` atómico; `cargo audit` y `npm audit` en local. |
 
-> Problemas anteriormente conocidos (persistencia de la API key, lógica del timer, exactitud del historial) quedaron corregidos en las versiones v1.1.x. Los elementos marcados como “pendiente de publicar” están implementados en `fix/v1.1.3`, pero no forman parte de los binarios publicados de v1.1.2.
+> Ningún elemento marcado como “Hecho en código” forma parte de los binarios publicados de v1.1.2. El tag 1.1.3 no incluye `CHANGELOG.md`; el changelog se añadió después en `master`.
 
 ---
 

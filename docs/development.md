@@ -17,14 +17,31 @@
 
 El instalador resultante se genera en `src-tauri/target/release/bundle/`.
 
-## Release
+## Proceso de release
 
-La rama `fix/v1.1.3` contiene los cierres de auditoría, pero **no se ha hecho bump**: `package.json` y `src-tauri/tauri.conf.json` siguen en `1.1.2` y el release publicado sigue siendo v1.1.2.
+Flujo real seguido para 1.1.3 y previsto para futuras versiones:
 
-1. Revisar y fusionar el PR de `fix/v1.1.3` en `master`. No taggear directamente desde la rama de trabajo.
-2. Bump de versión en **dos sitios**: `package.json` y `src-tauri/tauri.conf.json` (deben coincidir; son la fuente del nombre de los binarios). Ejecutar `node scripts/validate-versions.cjs` si está disponible en el árbol.
-3. `git tag vX.Y.Z && git push origin vX.Y.Z`.
-4. GitHub Actions (`.github/workflows/release.yml`, `tauri-apps/tauri-action`) construye automáticamente Windows (NSIS + MSI), macOS (dmg + app.tar.gz, Apple Silicon) y Linux (AppImage/deb/rpm) y publica el release.
+1. **Rama de trabajo:** crear una rama desde `origin/master`; no taggear desde una rama de trabajo. Los cambios se publican como PR con AGit: `git push origin <rama>:refs/for/master -o topic=<tema>`.
+2. **Bump de versión:** actualizar `package.json`, `package-lock.json`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` y `Cargo.lock` (solo la línea del paquete propio). Ejecutar `node scripts/validate-versions.cjs`; debe devolver la misma versión en los manifiestos.
+3. **Verificación en worktree limpio:** crear un worktree temporal en el hash exacto que se va a publicar (nunca verificar sobre un árbol con formato o cambios sin commitear) y ejecutar:
+   - `cargo fmt --check`
+   - `cargo clippy --all-targets --locked -- -D warnings`
+   - `cargo test --locked`
+   - `cargo build --release --locked`
+   - `node --check` sobre los JS del frontend
+   Los esquemas de `src-tauri/gen/schemas/*.json` pueden aparecer modificados después del build sin cambio de contenido; comprobar el diff antes de asumir que hay cambios reales.
+4. **Fusión:** crear una rama temporal desde `origin/master` y fusionar el PR con `--no-ff`; el commit de fusión es el que se taggea.
+5. **Tag:** crear un tag anotado `vX.Y.Z` sobre el commit de fusión y empujarlo. No mover ni recrear tags existentes.
+6. **Publicación:** hay dos caminos.
+   - **(a) GitHub Releases:** `.github/workflows/release.yml` usa `tauri-apps/tauri-action` y se dispara al empujar un tag a un remoto de GitHub. Se conserva, pero **no se ha probado con el código actual**. Antes de usarlo, probar macOS y Linux y ejecutar la primera pasada de `ci.yml`.
+   - **(b) Release manual en Gitea:** subir a la release los instaladores generados en `dist-local/` y `SHA256SUMS.txt`. Pendiente de configurar el entorno de Gitea.
+
+### Lecciones aprendidas
+
+- Verificar siempre el estado commiteado, no un árbol con formato sin commitear.
+- Regenerar los instaladores después de cada bump y comprobar nombre, `ProductVersion` y SHA256 antes de publicarlos.
+- `dist-local/` y `node_modules/` deben quedar fuera de Git.
+- Respetar la regla de `AGENTS.md`: `operia-diff-auditor` y semáforo antes de commit y push.
 
 > Lección de v1.0.7: si el tag se crea sin subir la versión en `tauri.conf.json`, los binarios quedan con nombre desfasado respecto al tag. Verificar el bump antes de taggear.
 
@@ -40,7 +57,7 @@ La suite actual tiene **117 tests** (incluye flujos reales con repositorios temp
 
 > Los tests no deben usar credenciales reales. Usa valores sintéticos y repositorios temporales.
 
-`.gitea/workflows/runner-test.yml` es solo un smoke test del runner de Gitea Actions del servidor; el pipeline real de releases es GitHub Actions.
+`.gitea/workflows/runner-test.yml` es solo un smoke test del runner de Gitea Actions del servidor. El workflow de release de Gitea no está activo: se conserva como borrador en `docs/ci/gitea-release-wip.patch`. El pipeline de GitHub Actions se conserva para uso futuro, sin probar con el código actual.
 
 ## Estructura del proyecto
 
@@ -97,4 +114,4 @@ El step `Validate versions` (`scripts/validate-versions.cjs`) compara `package.j
 
 Los workflows fijan las actions por SHA (con comentario de versión) y la toolchain de Rust a `1.99.1`, que satisface el MSRV real del árbol (`1.88.0`, impuesto por `time`, `time-macros`, `darling` y `plist`); `Cargo.toml` declara `rust-version = "1.88.0"`. Las dependencias de Tauri permiten actualizaciones a nivel de patch (`2.10`, `2.7`, `2.6`).
 
-`.gitea/workflows/runner-test.yml` es solo un smoke test manual (`workflow_dispatch`) del runner de Gitea Actions.
+`.gitea/workflows/runner-test.yml` es solo un smoke test manual (`workflow_dispatch`) del runner de Gitea Actions. El borrador de release para Gitea se conserva inactivo en `docs/ci/gitea-release-wip.patch`.

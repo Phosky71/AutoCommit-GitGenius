@@ -1,6 +1,6 @@
 # Estado del proyecto — AutoCommit GitGenius
 
-> Última actualización: 2026-10-22
+> Última actualización: 2026-10-23
 
 ## Qué es
 
@@ -11,59 +11,52 @@ Aplicación de escritorio (Tauri v2 + Rust + frontend HTML/CSS/JS) que automatiz
 
 ## Estado actual
 
-- **Versión publicada: v1.1.2** (último release en GitHub Releases, build multiplataforma vía `tauri-apps/tauri-action`).
-- Plataformas con binarios en v1.1.2: Windows (instalador NSIS + MSI), macOS (dmg + app.tar.gz, Apple Silicon) y Linux (AppImage, deb, rpm) — Linux es nuevo a partir de v1.1.2.
-- Versión en código: `1.1.3` en la rama `release/1.1.3` (coincide en `package.json`, `package-lock.json`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` y `Cargo.lock`). La **última versión publicada sigue siendo v1.1.2**; no se ha creado tag ni release para 1.1.3.
-- El PR #3 (`fix/v1.1.3`) está fusionado en `master` (`30430ac`). Los cierres de auditoría ocupan 21 commits de código más los commits de documentación.
+- **Cierre:** proyecto dado por finalizado en la versión **1.1.3**. `master` está en `74675500a7231e80f1e72de9466c49473f540b2e` (último merge: PR #2).
+- **Versión en código:** `1.1.3` en `package.json`, `package-lock.json`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` y `Cargo.lock`. `scripts/validate-versions.cjs` confirma la coherencia.
+- **Tag:** `v1.1.3` anotado y presente en el remoto, sobre `d4e573fd31ca2129ec31676e74d84848bcfba762` (merge del PR #4). Ese commit **no** contenía `CHANGELOG.md`; el changelog llegó después, en `5465c6e5252bf26a50bceffd66b64992c0993f73` (merge del PR #5).
+- **Última release PUBLICADA:** **v1.1.2** en GitHub Releases, con binarios para Windows (NSIS + MSI), macOS (dmg + app.tar.gz, Apple Silicon) y Linux (AppImage, deb, rpm).
+- **Release 1.1.3:** **NO publicada**. Aplazada hasta configurar el entorno de Gitea. Los binarios 1.1.3 se generan en local con `npm run build` y no se versionan; `dist-local/` está excluido de Git.
+- **Gitea:** existe el tag `v1.1.3`, pero no hay release ni binarios publicados. El borrador de workflow de release se conserva como documentación inactiva en `docs/ci/gitea-release-wip.patch`.
+- **Tests:** 117 tests Rust (`cargo test --locked`).
 
-## Cambios recientes
+## Cierre de auditoría (37 hallazgos)
 
-### Cierre de auditoría en `fix/v1.1.3` (pendiente de publicar)
+El informe original contiene 37 hallazgos (AUD-001 a AUD-037): 36 están hechos y 1 (AUD-024) queda diferido. El estado siguiente se comprobó contra el código de `master`, sin referencias a números de línea.
 
-- **AUD-018**: los errores de `git push` y `git commit` incluyen `stderr` redactado y truncado; si `stderr` está vacío se muestra el código de salida. La aserción del test de push sin credenciales se ajustó para no depender del texto exacto de Git.
-- **AUD-022/AUD-039**: guarda de secretos antes de enviar diffs fuera del equipo (API key o endpoint remoto, incluido Custom). Si detecta un patrón probable, no llama al proveedor y usa el mensaje heurístico; el flujo de smart trigger emite además `ai-secret-guard`, y Settings avisa cuando el envío es off-device. Nunca registra ni transmite el valor detectado.
-- **AUD-021**: `max_tokens` configurable con validación 64–4096 (default 512). Las respuestas HTTP 429 respetan `Retry-After` acotado a 3600 s y no se reintentan en bucle.
-- **AUD-035**: el commit y el tag local se crean siempre; solo se omite el push de rama y de tag si `HEAD` no coincide con `push_branch`, informando en el resultado y el historial.
-- **AUD-017**: el dry run de un repositorio sin `HEAD` incluye archivos untracked mediante un índice temporal.
-- **AUD-027/028/029**: botón del estado vacío por delegación, branch sin doble escape y banner visible si falta el bridge de Tauri (en vez de promesas que resolvían `null`).
-- **AUD-030/033**: `validate_repo_path` acepta `.git` directorio, `.git` archivo (worktree/submódulo) y bare repos; `list_remote_branches` oculta únicamente la línea simbólica `<remoto>/HEAD`, no ramas que contengan `HEAD`.
-- **AUD-031**: UI y CSV comparten el mismo helper de orden (timestamp descendente).
-- **AUD-026**: eliminados `get_masked_api_key`, `mask_api_key` y `stop_auto_commit` (0 usos); los campos legacy serializados de `AppConfig` se conservan documentados para no romper configs antiguos.
-- **AUD-024**: almacenamiento en keyring diferido a v1.2.0; hasta entonces API keys y `git_token` siguen en texto plano.
+### Hecho
 
-### Base v1.1.2
+- **Flujo de commit, HITL y UI (AUD-002, 003, 004, 005, 008, 009, 010, 015, 016, 017, 027, 028, 029, 031, 033, 035):** propagación del repo correcto en aprobaciones, preservación de `timer_enabled`/`pinned`, modo `ai` sin stage huérfano, tag fallido que no aborta commit/push/historial, exclusión mutua por repo, guardas de HITL, `save_config` sin sobrescribir estado del timer, estadísticas reales, `sanitize_timestamp`, dry run con untracked, estado vacío y escape de branch, aviso de bridge ausente, orden de CSV, filtro de `<remoto>/HEAD` y push solo contra la branch configurada.
+- **LLM y robustez (AUD-001, 020, 021, 022, 034):** truncado UTF-8 seguro, errores HTTP acotados y redactados, `max_tokens` configurable con 429 acotado, guarda de secretos antes de envío off-device y parseo estricto de `YES`/`NO`. La guarda de AUD-022 se amplió después con AUD-039 (formatos comunes y JWT), fuera del informe original.
+- **Seguridad (AUD-006, 011, 012, 013, 014, 018, 019, 023, 032):** token fuera de argv mediante `GIT_CONFIG_*`, CSP mínima sin `unsafe-eval`, devtools solo en debug, separador `--` y validación de refs, proveedores LocalAI/Together, `stderr` redactado, CSV con quoting y neutralización de fórmulas, `open_url` limitado a `http(s)` y sin fuente externa en `index.html`.
+- **Rendimiento (AUD-007):** pipeline Git migrado a `tokio::process::Command` con timeouts y `kill_on_drop`; persistencia de config en `spawn_blocking`.
+- **CI, build, validación y deuda (AUD-025, 026, 030, 036, 037):** `package-lock.json`, actions fijadas por SHA, validación de versiones en CI, limpieza de comandos muertos, validación de worktrees/bare, dependencias Tauri con actualizaciones de patch y smoke test de Gitea solo manual.
 
-- **Modos de disparo por repositorio (`trigger_mode`)**: cada repo puede usar `interval` (por tiempo) o `ai` (smart trigger: el LLM evalúa el diff y decide si el trabajo está "listo" para commitear; se guarda un hash del diff para no reevaluar el mismo diff y ahorrar tokens). Ver `src-tauri/src/timer.rs` y `src-tauri/src/llm.rs::ask_llm_if_ready`.
-- **Git token para push silencioso** (`git_token` en `AppConfig`): si el push está habilitado y no hay token configurado, la ejecución del commit se corta antes de intentar el push. El token se pasa al proceso Git mediante `GIT_CONFIG_*` (`http.<host>.extraHeader`); el push usa el NOMBRE del remoto y la URL resuelta solo se sanea para calcular el ámbito del header. La app no pone credenciales en argv ni en logs, pero un remoto con un token embebido en `.git/config` sigue usándolo al hacer push; se recomienda `git remote set-url <nombre> https://host/ruta.git` y revocar el token antiguo. Ver `commands.rs` y `git.rs`.
-- **Reordenación de repositorios** en la UI con drag & drop, botones de orden y "pinning" (`pinned` en `RepoEntry`).
-- **Frontend modularizado**: la lógica de UI se dividió de un único `main.js` monolítico en módulos (`api.js`, `dom.js`, `main.js`, `modals.js`, `repos.js`, `settings.js`, `history.js`).
-- Icono de aplicación añadido (pack completo en `src-tauri/icons/`, incluidos iOS/Android generados por Tauri).
-- Workflow de prueba del runner de Gitea Actions (`.gitea/workflows/runner-test.yml`) — solo smoke test del runner, no sustituye al workflow de release de GitHub Actions.
+### Diferido
 
-## Problemas conocidos (ver `TODOLIST.MD`)
+- **AUD-024 (v1.2.0):** integración con el keyring del sistema. Hasta entonces, las API keys y `git_token` siguen en texto plano en `config.json`; la parte de devtools ya quedó cerrada con AUD-011.
 
-- **Hecho: migración a tokio::process::Command completada (AUD-007, fase 1+2).** `run_git` con timeouts/`kill_on_drop`; persistencia en `spawn_blocking`. No quedan llamadas bloqueantes en el pipeline Git; `open_url` es fire-and-forget. Las operaciones largas (git push) ya no bloquean la UI.
-- **Pendiente de publicación:** los cierres AUD-017/018/021/022/026/027/028/029/030/031/033/035/039 están en `master` (`30430ac`). La versión en código es 1.1.3; la publicación y el tag siguen pendientes. La suite tiene 117 tests.
-- **AUD-024 (v1.2.0):** no hay integración con el keyring del sistema; API keys y `git_token` se guardan en texto plano en `config.json`. La guarda de secretos cloud es best-effort y no sustituye la protección del archivo ni la revisión manual.
-- **Validación vs. flujo:** la validación reconoce bare repos y worktrees, pero el flujo normal de commit sigue necesitando un working tree con cambios (`git add`/`git commit`); un bare repo no es un destino de commits.
+### Decisiones asumidas
+
+- **Claves en texto plano:** decisión documentada para una app local-first. No copiar `config.json` a issues, logs ni repositorios.
+- **Escáner de secretos best-effort:** detecta asignaciones, prefijos conocidos, PEM, `.env`, JWT y URLs con credenciales, pero no cadenas hexadecimales de 40 caracteres ni base64 sin cabecera porque chocan con hashes de Git. No sustituye la revisión manual.
+- **Push y tag:** el commit y el tag local se crean siempre; el push de rama y de tag se omite si `HEAD` no coincide con `push_branch`.
+- **Token en el entorno:** el token no aparece en argv ni en `.git/config`, pero sigue en el entorno del proceso `git` y puede ser leído por sus hooks. Un remoto con token embebido en `.git/config` se sigue usando; se recomienda limpiar la URL y revocar el token antiguo.
 
 ## Restricciones y puntos delicados
 
-- **Compatibilidad hacia atrás del `config.json`**: los campos nuevos (`git_token`, `trigger_mode`, `pinned`, `timer_enabled`, `theme`) llevan `#[serde(default)]` o default functions; si añades campos nuevos a `AppConfig`/`RepoEntry`, sigue la misma pauta para que config antiguos sigan cargando.
-- **Persistencia atómica**: `persist_config` escribe primero a `config.tmp` (extensión `.tmp` sobre `config.json`) y luego hace `rename` — no cambiar a escritura directa.
-- **API keys y `git_token` en texto plano** en `%APPDATA%\auto-commit-app\config.json`. Es una decisión asumida y documentada en el README; no copiar el contenido del config a ningún sitio. El keyring se abordará en v1.2.0 (AUD-024).
-- **Guarda de secretos best-effort (AUD-022/AUD-039):** se aplica cuando el diff puede salir del equipo (API key o host no loopback, incluido Custom). Detecta asignaciones, prefijos conocidos, PEM, `.env`, JWT y URLs con credenciales, entre otros, pero no cadenas hexadecimales de 40 caracteres ni base64 sin cabecera (chocan con hashes de Git). No es un análisis exhaustivo.
-- **Push seguro (AUD-035):** si `HEAD` no coincide con `push_branch`, no se hace push de rama ni de tag, pero el commit y el tag local sí se crean. No relajar esta comprobación sin revisar el flujo de confirmación.
-- **`max_tokens` (AUD-021):** válido solo en 64–4096; default 512. El límite se valida también al cargar/guardar ajustes.
-- El historial (`commit_history`) se trunca a 1000 entradas en `apply_history_entry`.
-- `smart` y `ai` gastan tokens del proveedor configurado; `ask_llm_if_ready` trunca el diff de entrada deliberadamente.
+- **Compatibilidad de `config.json`:** los campos nuevos usan `#[serde(default)]` o defaults explícitos; mantener esa pauta para configuraciones antiguas.
+- **Persistencia atómica:** `persist_config` escribe `config.tmp` y luego hace `rename`; no cambiar a escritura directa.
+- **Validación vs. flujo:** se aceptan worktrees y bare repos en la validación, pero un bare repo no es un destino de commits.
+- **AUD-021:** `max_tokens` solo es válido en 64–4096 (default 512).
+- **Historial:** `commit_history` se trunca a 1000 entradas.
+- **Smart trigger:** `smart` y `ai` gastan tokens del proveedor configurado; `ask_llm_if_ready` trunca el diff de entrada deliberadamente.
 
-## Próximos pasos naturales
+## Pendientes opcionales
 
-1. (Completado) Migración Git a Tokio (AUD-007, fase 1+2).
-2. Revisión final de `fix/v1.1.3` y PR contra `master`; el push requiere confirmación explícita.
-3. Tras el merge, hacer el bump a `1.1.3` en `package.json` y `src-tauri/tauri.conf.json`, verificar `scripts/validate-versions.cjs`, crear el tag `v1.1.3` y dejar que GitHub Actions genere los binarios (ver `docs/development.md`).
-4. v1.2.0: integrar keyring para API keys y `git_token` (AUD-024).
+1. Configurar el entorno de Gitea (runner, secreto `RELEASE_TOKEN`, etiquetas verificadas) y publicar 1.1.3 manualmente subiendo instaladores y `SHA256SUMS.txt`.
+2. Probar macOS y Linux y la primera pasada de `ci.yml`; después valorar publicar 1.1.3 en GitHub Releases con el workflow conservado.
+3. AUD-024: keyring para API keys y `git_token` en v1.2.0.
+4. Firmar binarios, añadir capturas de pantalla, probar directamente la persistencia atómica de `persist_config` y ejecutar `cargo audit`/`npm audit` en local.
 
 ## Dónde mirar
 
@@ -76,3 +69,4 @@ Aplicación de escritorio (Tauri v2 + Rust + frontend HTML/CSS/JS) que automatiz
 | Bucle de automatización en background | `src-tauri/src/timer.rs` |
 | Módulos de UI | `frontend/js/` |
 | Issues/roadmap viva | `TODOLIST.MD` (raíz del repo) |
+| Borrador de release en Gitea (inactivo) | `docs/ci/gitea-release-wip.patch` |

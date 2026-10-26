@@ -1,6 +1,6 @@
 # Estado del proyecto — AutoCommit GitGenius
 
-> Última actualización: 2026-10-23
+> Última actualización: 2026-10-26
 
 ## Qué es
 
@@ -11,29 +11,23 @@ Aplicación de escritorio (Tauri v2 + Rust + frontend HTML/CSS/JS) que automatiz
 
 ## Estado actual
 
-- **Cierre:** proyecto dado por finalizado en la versión **1.1.3**. `master` está en `74675500a7231e80f1e72de9466c49473f540b2e` (último merge: PR #2).
-- **Versión en código:** `1.1.3` en `package.json`, `package-lock.json`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` y `Cargo.lock`. `scripts/validate-versions.cjs` confirma la coherencia.
-- **Tag:** `v1.1.3` anotado y presente en el remoto, sobre `d4e573fd31ca2129ec31676e74d84848bcfba762` (merge del PR #4). Ese commit **no** contenía `CHANGELOG.md`; el changelog llegó después, en `5465c6e5252bf26a50bceffd66b64992c0993f73` (merge del PR #5).
-- **Última release PUBLICADA:** **v1.1.2** en GitHub Releases, con binarios para Windows (NSIS + MSI), macOS (dmg + app.tar.gz, Apple Silicon) y Linux (AppImage, deb, rpm).
-- **Release 1.1.3:** **NO publicada**. Aplazada hasta configurar el entorno de Gitea. Los binarios 1.1.3 se generan en local con `npm run build` y no se versionan; `dist-local/` está excluido de Git.
-- **Gitea:** existe el tag `v1.1.3`, pero no hay release ni binarios publicados. El borrador de workflow de release se conserva como documentación inactiva en `docs/ci/gitea-release-wip.patch`.
-- **Tests:** 117 tests Rust (`cargo test --locked`).
+- **Rama de release:** `release/1.2.0` (8 commits sobre `master`): 6 hallazgos/cambios previos (dff3946, 08e5fd7 ya en `origin/release/1.2.0`; 7737cfd llavero, a880b63 open_url async, 574ea29 docs, dbe0a96 checklist) + bump a 1.2.0 + cierre documental.
+- **master:** `f5914a384e56250081041ee4227df948dd7d301f` (sin cambios desde la auditoría; no se toca).
+- **Versión en código:** `1.2.0` en `package.json`, `package-lock.json`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` y `Cargo.lock`. `scripts/validate-versions.cjs` confirma la coherencia.
+- **Tests:** 117 tests Rust (`cargo test`); validación final de cierre en curso (cargo check/test/clippy + node --check frontend/js).
+- **Pendiente FUERA del repo:** publicar la release 1.2.0 (binarios + `SHA256SUMS.txt`), configurar secretos de CI (`RELEASE_TOKEN`), probar la primera pasada de `ci.yml`/`release.yml` en GitHub Actions y verificar el pinning por SHA de las acciones (ya aplicado en `.github/workflows/*.yml`).
 
 ## Cierre de auditoría (37 hallazgos)
 
-El informe original contiene 37 hallazgos (AUD-001 a AUD-037): 36 están hechos y 1 (AUD-024) queda diferido. El estado siguiente se comprobó contra el código de `master`, sin referencias a números de línea.
+El informe original contiene 37 hallazgos (AUD-001 a AUD-037): **todos 37 están hechos**. El estado siguiente se comprobó contra el código de `release/1.2.0` (rama de trabajo).
 
 ### Hecho
 
 - **Flujo de commit, HITL y UI (AUD-002, 003, 004, 005, 008, 009, 010, 015, 016, 017, 027, 028, 029, 031, 033, 035):** propagación del repo correcto en aprobaciones, preservación de `timer_enabled`/`pinned`, modo `ai` sin stage huérfano, tag fallido que no aborta commit/push/historial, exclusión mutua por repo, guardas de HITL, `save_config` sin sobrescribir estado del timer, estadísticas reales, `sanitize_timestamp`, dry run con untracked, estado vacío y escape de branch, aviso de bridge ausente, orden de CSV, filtro de `<remoto>/HEAD` y push solo contra la branch configurada.
 - **LLM y robustez (AUD-001, 020, 021, 022, 034):** truncado UTF-8 seguro, errores HTTP acotados y redactados, `max_tokens` configurable con 429 acotado, guarda de secretos antes de envío off-device y parseo estricto de `YES`/`NO`. La guarda de AUD-022 se amplió después con AUD-039 (formatos comunes y JWT), fuera del informe original.
-- **Seguridad (AUD-006, 011, 012, 013, 014, 018, 019, 023, 032):** token fuera de argv mediante `GIT_CONFIG_*`, CSP mínima sin `unsafe-eval`, devtools solo en debug, separador `--` y validación de refs, proveedores LocalAI/Together, `stderr` redactado, CSV con quoting y neutralización de fórmulas, `open_url` limitado a `http(s)` y sin fuente externa en `index.html`.
-- **Rendimiento (AUD-007):** pipeline Git migrado a `tokio::process::Command` con timeouts y `kill_on_drop`; persistencia de config en `spawn_blocking`.
-- **CI, build, validación y deuda (AUD-025, 026, 030, 036, 037):** `package-lock.json`, actions fijadas por SHA, validación de versiones en CI, limpieza de comandos muertos, validación de worktrees/bare, dependencias Tauri con actualizaciones de patch y smoke test de Gitea solo manual.
-
-### Diferido
-
-- **AUD-024 (v1.2.0):** integración con el keyring del sistema. Hasta entonces, las API keys y `git_token` siguen en texto plano en `config.json`; la parte de devtools ya quedó cerrada con AUD-011.
+- **Seguridad (AUD-006, 011, 012, 013, 014, 018, 019, 023, 024, 032):** token fuera de argv mediante `GIT_CONFIG_*`, CSP mínima sin `unsafe-eval`, devtools solo en debug, separador `--` y validación de refs, proveedores LocalAI/Together, `stderr` redactado, CSV con quoting y neutralización de fórmulas, `open_url` limitado a `http(s)` y sin fuente externa en `index.html`, **keyring para API keys y git_token (AUD-024)**.
+- **Rendimiento (AUD-007):** pipeline Git migrado a `tokio::process::Command` con timeouts y `kill_on_drop`; persistencia de config en `spawn_blocking`; `open_url` async (AUD-007 fase 2).
+- **CI, build, validación y deuda (AUD-025, 026, 030, 036, 037):** `package-lock.json`, actions fijadas por SHA (pendiente verificar con red), validación de versiones en CI, limpieza de comandos muertos, validación de worktrees/bare, dependencias Tauri con actualizaciones de patch y smoke test de Gitea solo manual.
 
 ### Decisiones asumidas
 
@@ -51,12 +45,22 @@ El informe original contiene 37 hallazgos (AUD-001 a AUD-037): 36 están hechos 
 - **Historial:** `commit_history` se trunca a 1000 entradas.
 - **Smart trigger:** `smart` y `ai` gastan tokens del proveedor configurado; `ask_llm_if_ready` trunca el diff de entrada deliberadamente.
 
-## Pendientes opcionales
+## Pendientes opcionales (solo externos al repo)
 
 1. Configurar el entorno de Gitea (runner, secreto `RELEASE_TOKEN`, etiquetas verificadas) y publicar 1.1.3 manualmente subiendo instaladores y `SHA256SUMS.txt`.
 2. Probar macOS y Linux y la primera pasada de `ci.yml`; después valorar publicar 1.1.3 en GitHub Releases con el workflow conservado.
-3. AUD-024: keyring para API keys y `git_token` en v1.2.0.
+3. Acciones de GitHub fijadas por SHA (verificar con red).
 4. Firmar binarios, añadir capturas de pantalla, probar directamente la persistencia atómica de `persist_config` y ejecutar `cargo audit`/`npm audit` en local.
+
+## Build local v1.2.0
+
+- **Fecha:** 2026-10-26.
+- **Ruta:** `dist-local/v1.2.0/` (ignorada por Git).
+- **Artefactos:**
+  - `AutoCommit_1.2.0_x64-setup.exe` — 8,358,112 bytes (7.97 MiB)
+  - `AutoCommit_1.2.0_x64_en-US.msi` — 12,730,368 bytes (12.14 MiB)
+  - `SHA256SUMS.txt` — hashes SHA-256 de los dos instaladores.
+- **Estado:** compilado en local; pendiente de publicar en Gitea/GitHub (release no creada aún).
 
 ## Dónde mirar
 

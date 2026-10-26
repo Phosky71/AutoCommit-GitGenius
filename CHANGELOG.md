@@ -40,3 +40,4 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 ### Known limitations
 - The secret scanner is best-effort and does not detect bare 40-character hex strings or headerless base64 because they collide with Git hashes.
 - Keyring unavailable on some platforms → falls back to encrypted file (config.json placeholders).
+- **Binarios de la 1.2.0 (NSIS + MSI) compilados en local en `dist-local/v1.2.0/`; publicación en Gitea/GitHub pendiente.**

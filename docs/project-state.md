@@ -52,6 +52,16 @@ El informe original contiene 37 hallazgos (AUD-001 a AUD-037): **todos 37 están
 3. Acciones de GitHub fijadas por SHA (verificar con red).
 4. Firmar binarios, añadir capturas de pantalla, probar directamente la persistencia atómica de `persist_config` y ejecutar `cargo audit`/`npm audit` en local.
 
+## Build local v1.2.0
+
+- **Fecha:** 2026-10-26.
+- **Ruta:** `dist-local/v1.2.0/` (ignorada por Git).
+- **Artefactos:**
+  - `AutoCommit_1.2.0_x64-setup.exe` — 8,358,112 bytes (7.97 MiB)
+  - `AutoCommit_1.2.0_x64_en-US.msi` — 12,730,368 bytes (12.14 MiB)
+  - `SHA256SUMS.txt` — hashes SHA-256 de los dos instaladores.
+- **Estado:** compilado en local; pendiente de publicar en Gitea/GitHub (release no creada aún).
+
 ## Dónde mirar
 
 | Necesitas | Sitio |

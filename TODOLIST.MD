@@ -1,11 +1,11 @@
 # TODO List
 
-Pendientes reales tras el cierre documental de la versión 1.1.3. El código y el tag `v1.1.3` existen; la release **no** está publicada. La rama `release/1.2.0` contiene los fixes para v1.2.0.
+Proyecto cerrado en **v1.2.0 a nivel de código** (master `fa41618`). La release **no** está publicada. Pendientes únicamente externos al repo.
 
 ## Prioridad alta
 
-- [ ] **Publicar los binarios de 1.1.3** — los instaladores se generan en local con `npm run build` y no se versionan. Publicación manual en Gitea (instaladores + `SHA256SUMS.txt`) cuando el entorno esté configurado, o en GitHub Releases tras probar macOS/Linux y la primera pasada de `ci.yml`.
-- [ ] **Configurar el entorno de Gitea** — runner, secreto `RELEASE_TOKEN`, etiquetas de runner verificadas y acciones fijadas por SHA. El borrador de workflow está en `docs/ci/gitea-release-wip.patch` y no está activo.
+- [ ] **Publicar los binarios de 1.1.3 y 1.2.0** — instaladores generados en local (`dist-local/`, no versionado) para 1.2.0 (NSIS + MSI + `SHA256SUMS.txt`); publicación manual en Gitea o GitHub Releases cuando el entorno esté configurado.
+- [ ] **Configurar el entorno de Gitea/GitHub** — runner, secreto `RELEASE_TOKEN`, etiquetas de runner verificadas y acciones fijadas por SHA. El borrador de workflow está en `docs/ci/gitea-release-wip.patch` y no está activo.
 
 ## Prioridad media
 

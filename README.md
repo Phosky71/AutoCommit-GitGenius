@@ -89,7 +89,7 @@ The application supports **multiple repositories simultaneously**, each with its
 
 The latest published release is **v1.1.2**, available for Windows, macOS and Linux:
 
-> **Code version is 1.1.3 and the annotated tag `v1.1.3` exists on the remote. The latest PUBLISHED release is still v1.1.2.** The 1.1.3 release is deferred until the Gitea environment is configured; the Windows 1.1.3 binaries are built locally and are not published.
+> **Code is closed at v1.2.0 (master `fa41618`). The latest PUBLISHED release is still v1.1.2.** Releases 1.1.3 and 1.2.0 are pending publication (Gitea/GitHub).
 
 | Platform | File | Size |
 |---|---|---|
@@ -389,7 +389,7 @@ git tag vX.Y.Z
 git push origin vX.Y.Z
 ```
 
-The current published release is **v1.1.2**, available for [download here](https://github.com/Phosky71/AutoCommit-GitGenius/releases/latest). The next release, **v1.1.3**, is pending review and merge; do not create its tag until `package.json` and `src-tauri/tauri.conf.json` have both been bumped and the release workflow has been checked.
+The current published release is **v1.1.2**, available for [download here](https://github.com/Phosky71/AutoCommit-GitGenius/releases/latest). Code is closed at **v1.2.0** (master `fa41618`); releases **1.1.3 and 1.2.0** are pending publication.
 
 ---
 
@@ -405,7 +405,7 @@ All settings are stored as a single JSON file in the OS user config directory:
 
 The config file stores global settings, all repository entries, theme preference, and the full commit history. It is created automatically on first run.
 
-> **Security note:** API keys and the Git push token (`git_token`) are stored in **plain text** in this local file. OS keyring storage is not implemented yet (deferred to v1.2.0), so restrict access to the file and never commit it or paste it into issues. Before sending a diff to a provider that can send it off-device, the app performs a **best-effort** scan for likely secrets (assignments, known prefixes, PEM, `.env`, JWT, URLs with credentials, etc.) and falls back to a heuristic message when it finds one; providers that would send off-device are flagged in Settings and the AI trigger emits a warning. It does not detect bare 40-character hex strings or headerless base64, because those collide with Git hashes. This reduces risk but is not a guarantee. For sensitive code, use a local provider (LM Studio, Ollama, LocalAI) or review the diff manually. Never use real production credentials in test repositories.
+> **Security note:** API keys and the Git push token (`git_token`) are stored in the **OS keyring** when available (Windows Credential Manager / macOS Keychain / secret-service), with automatic migration from older configs and a file fallback (placeholders in `config.json`) if the keyring is unavailable. Before sending a diff to a provider that can send it off-device, the app performs a **best-effort** scan for likely secrets (assignments, known prefixes, PEM, `.env`, JWT, URLs with credentials, etc.) and falls back to a heuristic message when it finds one; providers that would send off-device are flagged in Settings and the AI trigger emits a warning. It does not detect bare 40-character hex strings or headerless base64, because those collide with Git hashes. This reduces risk but is not a guarantee. For sensitive code, use a local provider (LM Studio, Ollama, LocalAI) or review the diff manually. Never use real production credentials in test repositories.
 
 ---
 
@@ -452,14 +452,13 @@ AutoCommit-GitGenius/
 
 ## Known issues and roadmap
 
-The project is closed at **v1.1.3 in code**. An annotated `v1.1.3` tag exists on the remote, but no 1.1.3 release has been published. The latest **published** binaries remain **v1.1.2**, and the download table above still points only to that release.
+The project is closed at **v1.2.0 in code** (master `fa41618`). The latest **published** binaries remain **v1.1.2**; releases **1.1.3 and 1.2.0** are pending publication in Gitea/GitHub.
 
 | Status | Item |
 |---|---|
-| Done in code (v1.1.3) | Audit closure for AUD-001–AUD-023 and AUD-025–AUD-037, covering commit/HITL flow, LLM robustness, security, async Git and CI/build debt. Test suite: 117 tests. Per-area summary in `docs/project-state.md`. |
-| Deferred to v1.2.0 | OS keyring storage for API keys and `git_token`; the local config remains plain text until then (AUD-024). |
-| Pending publication | v1.1.3 binaries: Windows installers are built locally (`dist-local/`, not versioned) but not published. The Gitea release is postponed; GitHub publication only after macOS/Linux testing and a first `ci.yml` pass. |
-| Optional | Automated Gitea release workflow; code-signing binaries; screenshots; direct test of atomic `persist_config`; local `cargo audit` and `npm audit`. |
+| Done in code (v1.2.0) | Audit closure for AUD-001–AUD-037, including commit/HITL flow, LLM robustness, security, async Git, OS keyring storage (AUD-024), `open_url` async (AUD-007), CI/build debt and dead-code cleanup. Test suite: 117 tests. Per-area summary in `docs/project-state.md`. |
+| Pending publication | Releases 1.1.3 and 1.2.0: Windows installers for 1.2.0 are built locally (`dist-local/`, not versioned) but not published. Gitea/GitHub publication pending environment configuration. |
+| Optional | Automated Gitea release workflow; code-signing binaries; screenshots; direct test of atomic `persist_config`; local `cargo audit` and `npm audit`; verify GitHub Actions SHA pins with network. |
 
 > No item marked “Done in code” is part of the published v1.1.2 binaries. The 1.1.3 tag does not include `CHANGELOG.md`; the changelog was added later on `master`.
 
@@ -529,7 +528,7 @@ La aplicación soporta **múltiples repositorios simultáneamente**, cada uno co
 
 La última versión publicada es **v1.1.2**, disponible para Windows, macOS y Linux:
 
-> **La versión en código es 1.1.3 y el tag anotado `v1.1.3` existe en el remoto. La última versión PUBLICADA sigue siendo v1.1.2.** La release 1.1.3 está aplazada hasta configurar el entorno de Gitea; los binarios 1.1.3 de Windows se generan en local y no están publicados.
+> **El código queda cerrado en v1.2.0 (master `fa41618`). La última versión PUBLICADA sigue siendo v1.1.2.** Las releases 1.1.3 y 1.2.0 están pendientes de publicación (Gitea/GitHub).
 
 | Plataforma | Archivo | Tamaño |
 |---|---|---|
@@ -808,7 +807,7 @@ git tag vX.Y.Z
 git push origin vX.Y.Z
 ```
 
-El release publicado actualmente es **v1.1.2**, disponible para [descarga aquí](https://github.com/Phosky71/AutoCommit-GitGenius/releases/latest). El siguiente release, **v1.1.3**, está pendiente de revisión y merge; no crees su tag hasta que `package.json` y `src-tauri/tauri.conf.json` se hayan actualizado y se haya comprobado el workflow de release.
+El release publicado actualmente es **v1.1.2**, disponible para [descarga aquí](https://github.com/Phosky71/AutoCommit-GitGenius/releases/latest). El código queda cerrado en **v1.2.0** (master `fa41618`); las releases **1.1.3 y 1.2.0** están pendientes de publicación.
 
 ---
 
@@ -824,7 +823,7 @@ Toda la configuración se guarda en un único archivo JSON en el directorio de c
 
 El archivo almacena ajustes globales, todos los repositorios configurados, preferencia de tema e historial completo de commits. Se crea automáticamente en el primer uso.
 
-> **Aviso de seguridad:** las API keys y el token de push de Git (`git_token`) se almacenan en **texto plano** en este archivo local. El almacenamiento en el keyring del sistema operativo todavía no está implementado (diferido a v1.2.0), así que restringe el acceso al archivo y no lo subas al repositorio ni pegues su contenido en issues. Antes de enviar un diff a un proveedor que puede enviarlo fuera del equipo, la app hace un escaneo **best-effort** de posibles secretos (asignaciones, prefijos conocidos, PEM, `.env`, JWT, URLs con credenciales, etc.) y, si encuentra algo, usa el mensaje heurístico; los proveedores que enviarían fuera del equipo se señalan en Settings y el smart trigger emite un aviso. No detecta cadenas hexadecimales de 40 caracteres ni base64 sin cabecera, porque chocan con hashes de Git. Esto reduce el riesgo pero no es una garantía. Para código sensible, usa un proveedor local (LM Studio, Ollama, LocalAI) o revisa el diff manualmente. No uses credenciales reales de producción en repositorios de prueba.
+> **Aviso de seguridad:** las API keys y el token de push de Git (`git_token`) se almacenan en el **keyring del sistema operativo** cuando está disponible (Windows Credential Manager / macOS Keychain / secret-service), con migración automática desde configuraciones antiguas y fallback a archivo (`config.json` con placeholders) si el llavero no está disponible. Antes de enviar un diff a un proveedor que puede enviarlo fuera del equipo, la app hace un escaneo **best-effort** de posibles secretos (asignaciones, prefijos conocidos, PEM, `.env`, JWT, URLs con credenciales, etc.) y, si encuentra algo, usa el mensaje heurístico; los proveedores que enviarían fuera del equipo se señalan en Settings y el smart trigger emite un aviso. No detecta cadenas hexadecimales de 40 caracteres ni base64 sin cabecera, porque chocan con hashes de Git. Esto reduce el riesgo pero no es una garantía. Para código sensible, usa un proveedor local (LM Studio, Ollama, LocalAI) o revisa el diff manualmente. No uses credenciales reales de producción en repositorios de prueba.
 
 ---
 
@@ -871,14 +870,13 @@ AutoCommit-GitGenius/
 
 ## Problemas conocidos y hoja de ruta
 
-El proyecto queda cerrado en **v1.1.3 en código**. El tag anotado `v1.1.3` existe en el remoto, pero no se ha publicado ninguna release 1.1.3. Los binarios **publicados** siguen siendo los de **v1.1.2**, y la tabla de descarga anterior sigue apuntando solo a esa versión.
+El proyecto queda cerrado en **v1.2.0 en código** (master `fa41618`). Los binarios **publicados** siguen siendo los de **v1.1.2**; las releases **1.1.3 y 1.2.0** están pendientes de publicación en Gitea/GitHub.
 
 | Estado | Elemento |
 |---|---|
-| Hecho en código (v1.1.3) | Cierre de auditoría de AUD-001–AUD-023 y AUD-025–AUD-037: flujo de commit/HITL, robustez del LLM, seguridad, Git asíncrono y deuda de CI/build. Suite: 117 tests. Resumen por área en `docs/project-state.md`. |
-| Diferido a v1.2.0 | Almacenamiento de API keys y `git_token` en el keyring del sistema; el config local sigue en texto plano hasta entonces (AUD-024). |
-| Pendiente de publicación | Binarios 1.1.3: los instaladores de Windows se generan en local (`dist-local/`, no versionado) pero no se publican. La release de Gitea está aplazada; la publicación en GitHub solo tras probar macOS/Linux y una primera pasada de `ci.yml`. |
-| Opcional | Release automática en Gitea; firmar binarios; capturas de pantalla; test directo de `persist_config` atómico; `cargo audit` y `npm audit` en local. |
+| Hecho en código (v1.2.0) | Cierre de auditoría de AUD-001–AUD-037: flujo de commit/HITL, robustez del LLM, seguridad, Git asíncrono, almacenamiento en keyring del SO (AUD-024), `open_url` async (AUD-007), deuda de CI/build y limpieza de código muerto. Suite: 117 tests. Resumen por área en `docs/project-state.md`. |
+| Pendiente de publicación | Releases 1.1.3 y 1.2.0: los instaladores de Windows para 1.2.0 se generan en local (`dist-local/`, no versionado) pero no se publican. Publicación en Gitea/GitHub pendiente de configuración del entorno. |
+| Opcional | Release automática en Gitea; firmar binarios; capturas de pantalla; test directo de `persist_config` atómico; `cargo audit` y `npm audit` en local; verificar pins SHA de GitHub Actions con red. |
 
 > Ningún elemento marcado como “Hecho en código” forma parte de los binarios publicados de v1.1.2. El tag 1.1.3 no incluye `CHANGELOG.md`; el changelog se añadió después en `master`.
 

@@ -11,11 +11,11 @@ Aplicación de escritorio (Tauri v2 + Rust + frontend HTML/CSS/JS) que automatiz
 
 ## Estado actual
 
-- **Rama de release:** `release/1.2.0` (8 commits sobre `master`): 6 hallazgos/cambios previos (dff3946, 08e5fd7 ya en `origin/release/1.2.0`; 7737cfd llavero, a880b63 open_url async, 574ea29 docs, dbe0a96 checklist) + bump a 1.2.0 + cierre documental.
-- **master:** `f5914a384e56250081041ee4227df948dd7d301f` (sin cambios desde la auditoría; no se toca).
+- **Proyecto cerrado en v1.2.0 a nivel de código.** `master` está en `fa41618a7b8458bbd603026a6bf7307868a01563` (merge del PR #7) y `release/1.2.0` en `ecc228cf58b130c943a6d7f0ecae6e84c296f178`.
 - **Versión en código:** `1.2.0` en `package.json`, `package-lock.json`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` y `Cargo.lock`. `scripts/validate-versions.cjs` confirma la coherencia.
-- **Tests:** 117 tests Rust (`cargo test`); validación final de cierre en curso (cargo check/test/clippy + node --check frontend/js).
-- **Pendiente FUERA del repo:** publicar la release 1.2.0 (binarios + `SHA256SUMS.txt`), configurar secretos de CI (`RELEASE_TOKEN`), probar la primera pasada de `ci.yml`/`release.yml` en GitHub Actions y verificar el pinning por SHA de las acciones (ya aplicado en `.github/workflows/*.yml`).
+- **Tests:** 117 tests Rust (`cargo test`) en verde; `cargo check`, `cargo clippy` y `node --check` (7/7) pasan. `git diff --check` limpio.
+- **Keyring (AUD-024):** implementado con fallback a archivo; `config.json` guarda solo placeholders cuando el llavero está disponible.
+- **Pendiente FUERA del repo:** publicar las releases 1.1.3 y 1.2.0 en Gitea/GitHub (binarios + `SHA256SUMS.txt`), configurar secretos de CI (`RELEASE_TOKEN`), probar la primera pasada de `ci.yml`/`release.yml` en real y verificar el pinning por SHA de las acciones con red.
 
 ## Cierre de auditoría (37 hallazgos)
 
@@ -31,7 +31,7 @@ El informe original contiene 37 hallazgos (AUD-001 a AUD-037): **todos 37 están
 
 ### Decisiones asumidas
 
-- **Claves en texto plano:** decisión documentada para una app local-first. No copiar `config.json` a issues, logs ni repositorios.
+- **Almacenamiento de secretos:** API keys y `git_token` se guardan en el keyring del SO (AUD-024) con fallback a archivo (placeholders en `config.json`) cuando el llavero no está disponible. No copiar `config.json` a issues, logs ni repositorios.
 - **Escáner de secretos best-effort:** detecta asignaciones, prefijos conocidos, PEM, `.env`, JWT y URLs con credenciales, pero no cadenas hexadecimales de 40 caracteres ni base64 sin cabecera porque chocan con hashes de Git. No sustituye la revisión manual.
 - **Push y tag:** el commit y el tag local se crean siempre; el push de rama y de tag se omite si `HEAD` no coincide con `push_branch`.
 - **Token en el entorno:** el token no aparece en argv ni en `.git/config`, pero sigue en el entorno del proceso `git` y puede ser leído por sus hooks. Un remoto con token embebido en `.git/config` se sigue usando; se recomienda limpiar la URL y revocar el token antiguo.
@@ -47,8 +47,8 @@ El informe original contiene 37 hallazgos (AUD-001 a AUD-037): **todos 37 están
 
 ## Pendientes opcionales (solo externos al repo)
 
-1. Configurar el entorno de Gitea (runner, secreto `RELEASE_TOKEN`, etiquetas verificadas) y publicar 1.1.3 manualmente subiendo instaladores y `SHA256SUMS.txt`.
-2. Probar macOS y Linux y la primera pasada de `ci.yml`; después valorar publicar 1.1.3 en GitHub Releases con el workflow conservado.
+1. Publicar las releases 1.1.3 y 1.2.0 (instaladores + `SHA256SUMS.txt`) en Gitea/GitHub y configurar el entorno (runner, secreto `RELEASE_TOKEN`, etiquetas verificadas).
+2. Probar macOS y Linux y la primera pasada de `ci.yml`/`release.yml` en real; después valorar publicar con el workflow conservado.
 3. Acciones de GitHub fijadas por SHA (verificar con red).
 4. Firmar binarios, añadir capturas de pantalla, probar directamente la persistencia atómica de `persist_config` y ejecutar `cargo audit`/`npm audit` en local.
 

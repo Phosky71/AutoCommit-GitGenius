@@ -19,7 +19,7 @@ El instalador resultante se genera en `src-tauri/target/release/bundle/`.
 
 ## Proceso de release
 
-Flujo real seguido para 1.1.3 y previsto para futuras versiones:
+Flujo real seguido para 1.2.0 (cerrada en código en master `fa41618`) y previsto para futuras versiones:
 
 1. **Rama de trabajo:** crear una rama desde `origin/master`; no taggear desde una rama de trabajo. Los cambios se publican como PR con AGit: `git push origin <rama>:refs/for/master -o topic=<tema>`.
 2. **Bump de versión:** actualizar `package.json`, `package-lock.json`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` y `Cargo.lock` (solo la línea del paquete propio). Ejecutar `node scripts/validate-versions.cjs`; debe devolver la misma versión en los manifiestos.

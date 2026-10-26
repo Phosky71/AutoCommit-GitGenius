@@ -3,7 +3,7 @@
 All notable changes to AutoCommit GitGenius are documented here.
 This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Semantic Versioning.
 
-## [Unreleased] — v1.2.0
+## [1.2.0] - 2026-10-26
 
 ### Added
 - Best-effort secret guard before off-device LLM calls, including common credential formats and JWT-style values.
@@ -19,6 +19,7 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 - Remote branch listing hides only the symbolic <remote>/HEAD line.
 - Documentation and version files updated for the pending 1.1.3 release.
 - **Git pipeline fully async via tokio::process (AUD-007 fase 2 complete); open_url migrated to tokio::process.**
+- **Gitea runner smoke test restricted to manual dispatch (workflow_dispatch only) (AUD-037).**
 - **Frontend uses system font stack (no external CDN).**
 - **package-lock.json added; CI uses npm ci; PR workflow added (cargo check/clippy/fmt + validate-versions).**
 

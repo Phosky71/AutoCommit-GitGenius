@@ -1,6 +1,6 @@
 # Estado del proyecto — AutoCommit GitGenius
 
-> Última actualización: 2026-10-23
+> Última actualización: 2026-10-26
 
 ## Qué es
 
@@ -11,14 +11,11 @@ Aplicación de escritorio (Tauri v2 + Rust + frontend HTML/CSS/JS) que automatiz
 
 ## Estado actual
 
-- **Cierre:** proyecto dado por finalizado en la versión **1.1.3**. `master` está en `74675500a7231e80f1e72de9466c49473f540b2e` (último merge: PR #2).
-- **Versión en código:** `1.1.3` en `package.json`, `package-lock.json`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` y `Cargo.lock`. `scripts/validate-versions.cjs` confirma la coherencia.
-- **Tag:** `v1.1.3` anotado y presente en el remoto, sobre `d4e573fd31ca2129ec31676e74d84848bcfba762` (merge del PR #4). Ese commit **no** contenía `CHANGELOG.md`; el changelog llegó después, en `5465c6e5252bf26a50bceffd66b64992c0993f73` (merge del PR #5).
-- **Última release PUBLICADA:** **v1.1.2** en GitHub Releases, con binarios para Windows (NSIS + MSI), macOS (dmg + app.tar.gz, Apple Silicon) y Linux (AppImage, deb, rpm).
-- **Release 1.1.3:** **NO publicada**. Aplazada hasta configurar el entorno de Gitea. Los binarios 1.1.3 se generan en local con `npm run build` y no se versionan; `dist-local/` está excluido de Git.
-- **Gitea:** existe el tag `v1.1.3`, pero no hay release ni binarios publicados. El borrador de workflow de release se conserva como documentación inactiva en `docs/ci/gitea-release-wip.patch`.
-- **Tests:** 117 tests Rust (`cargo test --locked`).
-- **Rama de trabajo v1.2.0:** `release/1.2.0` en `a880b63` (2 commits sobre `master`): keyring para secretos (AUD-024) y `open_url` async (AUD-007).
+- **Rama de release:** `release/1.2.0` (8 commits sobre `master`): 6 hallazgos/cambios previos (dff3946, 08e5fd7 ya en `origin/release/1.2.0`; 7737cfd llavero, a880b63 open_url async, 574ea29 docs, dbe0a96 checklist) + bump a 1.2.0 + cierre documental.
+- **master:** `f5914a384e56250081041ee4227df948dd7d301f` (sin cambios desde la auditoría; no se toca).
+- **Versión en código:** `1.2.0` en `package.json`, `package-lock.json`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` y `Cargo.lock`. `scripts/validate-versions.cjs` confirma la coherencia.
+- **Tests:** 117 tests Rust (`cargo test`); validación final de cierre en curso (cargo check/test/clippy + node --check frontend/js).
+- **Pendiente FUERA del repo:** publicar la release 1.2.0 (binarios + `SHA256SUMS.txt`), configurar secretos de CI (`RELEASE_TOKEN`), probar la primera pasada de `ci.yml`/`release.yml` en GitHub Actions y verificar el pinning por SHA de las acciones (ya aplicado en `.github/workflows/*.yml`).
 
 ## Cierre de auditoría (37 hallazgos)
 

@@ -45,7 +45,8 @@ Checklist de hallazgos de `docs/audit/AUDIT-REPORT.md` para ir marcando conforme
       - Tests: git::tests (2, con `-f`, `--upload-pack=C:\bin\sh`, `main; x`, ...)
         + flow_tests::los_nombres_de_ref_invalidos_no_llegan_a_git
         (tag `-f` no se crea; rama hostil no llega al remoto; rama válida sí).
-- [ ] AUD-017 Dry run sin HEAD no incluye untracked (`git.rs:158-166`)
+- [x] AUD-017 Dry run sin HEAD no incluye untracked (`git.rs:158-166` → implementado: `run_commit_internal` dry run sin HEAD crea índice temporal `GIT_INDEX_FILE` (`auto-commit-dry-index-*.tmp`), `git add .` sobre él y `git diff --cached`, mostrando también untracked; índice real intacto, temp borrado al final)
+      - Evidencia: `src-tauri/src/git.rs:515-576` (temp_index, has_head, diff_args, diff_envs).
 - [x] AUD-018 Errores de git sin stderr (`git.rs`, `commands.rs:124-135`)
       - FASE 1 en `run_commit_internal` (refactor/async-git): los tres fallos
         (`git add`, `git commit`, `git push`) llevan ahora la causa real —

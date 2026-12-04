@@ -3,24 +3,52 @@ on:
   push:
     tags:
       - 'v*' # Se ejecutará automáticamente cuando subas un tag que empiece por 'v' (ej. v1.0.0)
-  workflow_dispatch: # Te permite ejecutarlo manualmente desde la web de GitHub
+  workflow_dispatch: # Permite lanzarlo manualmente indicando tag y plataforma
+    inputs:
+      tag:
+        description: 'Tag a publicar (ej. v1.2.0). Debe existir en el repositorio.'
+        required: true
+        type: string
+      platforms:
+        description: 'Plataformas a compilar. "all" compila las tres.'
+        required: true
+        default: 'all'
+        type: choice
+        options:
+          - all
+          - linux
+          - macos
+          - windows
 
 permissions:
-  contents: read
+  contents: write # Necesario para crear o actualizar la release y subir assets
 
 jobs:
   publish-tauri:
     permissions:
       contents: write # Permiso crucial para que el bot pueda crear el Release
+    # En push de tags se compilan todas. En dispatch, solo la plataforma pedida.
+    if: >-
+      github.event_name != 'workflow_dispatch' ||
+      github.event.inputs.platforms == 'all' ||
+      github.event.inputs.platforms == matrix.key
     strategy:
       fail-fast: false
       matrix:
-        platform: [macos-latest, ubuntu-22.04, windows-latest]
+        include:
+          - platform: ubuntu-22.04
+            key: linux
+          - platform: macos-latest
+            key: macos
+          - platform: windows-latest
+            key: windows
     runs-on: ${{ matrix.platform }}
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
 
       - name: Install dependencies (Ubuntu only)
         if: matrix.platform == 'ubuntu-22.04'
@@ -50,8 +78,8 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           args: --locked
-          tagName: ${{ github.ref_name }}
-          releaseName: 'AutoCommit ${{ github.ref_name }}'
+          tagName: ${{ github.event.inputs.tag || github.ref_name }}
+          releaseName: 'AutoCommit ${{ github.event.inputs.tag || github.ref_name }}'
           releaseBody: 'Revisa el código fuente y las notas de la versión.'
-          releaseDraft: true # Lo crea como borrador para que tú lo revises antes de publicarlo
+          releaseDraft: ${{ github.event_name == 'workflow_dispatch' && false || true }}
           prerelease: false

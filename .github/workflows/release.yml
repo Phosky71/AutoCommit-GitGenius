@@ -97,7 +97,8 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
-          args: --locked
+          # Sin `args`: `--locked` es un flag de cargo, no de `tauri build`, y la
+          # acción pasa este valor tal cual a la CLI. Cargo.lock ya está versionado.
           tagName: ${{ github.event.inputs.tag || github.ref_name }}
           releaseName: 'AutoCommit ${{ github.event.inputs.tag || github.ref_name }}'
           releaseBody: 'Revisa el código fuente y las notas de la versión.'

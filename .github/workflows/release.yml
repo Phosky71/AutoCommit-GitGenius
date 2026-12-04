@@ -24,24 +24,44 @@ permissions:
   contents: write # Necesario para crear o actualizar la release y subir assets
 
 jobs:
+  # Calcula qué plataformas compilar. En push de tag, todas. En dispatch, la pedida.
+  # La matrix se construye aquí porque `matrix` no existe en el `if` de un job.
+  setup:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.set.outputs.matrix }}
+    steps:
+      - id: set
+        env:
+          EVENT: ${{ github.event_name }}
+          PLATFORMS: ${{ github.event.inputs.platforms }}
+        run: |
+          ALL='{"include":[{"platform":"ubuntu-22.04","key":"linux"},{"platform":"macos-latest","key":"macos"},{"platform":"windows-latest","key":"windows"}]}'
+          LINUX='{"include":[{"platform":"ubuntu-22.04","key":"linux"}]}'
+          MACOS='{"include":[{"platform":"macos-latest","key":"macos"}]}'
+          WINDOWS='{"include":[{"platform":"windows-latest","key":"windows"}]}'
+
+          if [ "$EVENT" != "workflow_dispatch" ]; then
+            SELECTED="$ALL"
+          else
+            case "$PLATFORMS" in
+              linux)   SELECTED="$LINUX" ;;
+              macos)   SELECTED="$MACOS" ;;
+              windows) SELECTED="$WINDOWS" ;;
+              *)       SELECTED="$ALL" ;;
+            esac
+          fi
+
+          echo "matrix=$SELECTED" >> "$GITHUB_OUTPUT"
+          echo "Plataformas seleccionadas: $SELECTED"
+
   publish-tauri:
+    needs: setup
     permissions:
       contents: write # Permiso crucial para que el bot pueda crear el Release
-    # En push de tags se compilan todas. En dispatch, solo la plataforma pedida.
-    if: >-
-      github.event_name != 'workflow_dispatch' ||
-      github.event.inputs.platforms == 'all' ||
-      github.event.inputs.platforms == matrix.key
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - platform: ubuntu-22.04
-            key: linux
-          - platform: macos-latest
-            key: macos
-          - platform: windows-latest
-            key: windows
+      matrix: ${{ fromJSON(needs.setup.outputs.matrix) }}
     runs-on: ${{ matrix.platform }}
 
     steps:

@@ -15,7 +15,17 @@ Aplicación de escritorio (Tauri v2 + Rust + frontend HTML/CSS/JS) que automatiz
 - **Versión en código:** `1.2.0` en `package.json`, `package-lock.json`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` y `Cargo.lock`. `scripts/validate-versions.cjs` confirma la coherencia.
 - **Tests:** 117 tests Rust (`cargo test`) en verde; `cargo check`, `cargo clippy` y `node --check` (7/7) pasan. `git diff --check` limpio.
 - **Keyring (AUD-024):** implementado con fallback a archivo; `config.json` guarda solo placeholders cuando el llavero está disponible.
-- **Pendiente FUERA del repo:** publicar las releases 1.1.3 y 1.2.0 en Gitea/GitHub (binarios + `SHA256SUMS.txt`), configurar secretos de CI (`RELEASE_TOKEN`), probar la primera pasada de `ci.yml`/`release.yml` en real y verificar el pinning por SHA de las acciones con red.
+- **Releases publicadas (2026-12-04):** `v1.2.0` y `v1.1.3` publicadas en GitHub.
+  - **v1.2.0** es la release **Latest** y adjunta los dos instaladores de Windows x64
+    (`AutoCommit_1.2.0_x64-setup.exe`, `AutoCommit_1.2.0_x64_en-US.msi`), con SHA-256
+    verificado por GitHub y coincidente con los locales.
+  - **v1.1.3** publicada como release **solo de código** (sin binarios), con notas
+    generadas de los 100 commits de `v1.1.2..v1.1.3`.
+  - `master` se publicó por fast-forward (`80ed3b4..e7e3cfe`, 118 commits).
+- **Pendiente FUERA del repo:** paridad **macOS/Linux** de v1.2.0 (las releases 1.1.1 y
+  1.1.2 sí incluían `.dmg`, `.AppImage` y `.deb`); configurar secretos de CI
+  (`RELEASE_TOKEN`); probar `ci.yml`/`release.yml` en real; verificar el pinning por SHA
+  de las acciones con red.
 
 ## Cierre de auditoría (37 hallazgos)
 
@@ -47,10 +57,18 @@ El informe original contiene 37 hallazgos (AUD-001 a AUD-037): **todos 37 están
 
 ## Pendientes opcionales (solo externos al repo)
 
-1. Publicar las releases 1.1.3 y 1.2.0 (instaladores + `SHA256SUMS.txt`) en Gitea/GitHub y configurar el entorno (runner, secreto `RELEASE_TOKEN`, etiquetas verificadas).
-2. Probar macOS y Linux y la primera pasada de `ci.yml`/`release.yml` en real; después valorar publicar con el workflow conservado.
-3. Acciones de GitHub fijadas por SHA (verificar con red).
-4. Firmar binarios, añadir capturas de pantalla, probar directamente la persistencia atómica de `persist_config` y ejecutar `cargo audit`/`npm audit` en local.
+1. ~~Publicar las releases 1.1.3 y 1.2.0 (instaladores + `SHA256SUMS.txt`) en Gitea/GitHub
+   y configurar el entorno (runner, secreto `RELEASE_TOKEN`, etiquetas verificadas).~~
+   **HECHO el 2026-12-04 en GitHub.** v1.2.0 es la release *Latest* con los dos
+   instaladores de Windows x64; v1.1.3 se publicó solo con código.
+   Queda pendiente replicarlo en Gitea y configurar `RELEASE_TOKEN`.
+2. **Paridad macOS/Linux de v1.2.0:** lanzar `release.yml` por `workflow_dispatch` o
+   compilar en esas plataformas. Las releases 1.1.1 y 1.1.2 sí incluían `.dmg`,
+   `.AppImage` y `.deb`; la 1.2.0 solo tiene Windows x64.
+3. Probar macOS y Linux y la primera pasada de `ci.yml`/`release.yml` en real; después
+   valorar publicar con el workflow conservado.
+4. Acciones de GitHub fijadas por SHA (verificar con red).
+5. Firmar binarios, añadir capturas de pantalla, probar directamente la persistencia atómica de `persist_config` y ejecutar `cargo audit`/`npm audit` en local.
 
 ## Build local v1.2.0
 
@@ -60,7 +78,9 @@ El informe original contiene 37 hallazgos (AUD-001 a AUD-037): **todos 37 están
   - `AutoCommit_1.2.0_x64-setup.exe` — 8,358,112 bytes (7.97 MiB)
   - `AutoCommit_1.2.0_x64_en-US.msi` — 12,730,368 bytes (12.14 MiB)
   - `SHA256SUMS.txt` — hashes SHA-256 de los dos instaladores.
-- **Estado:** compilado en local; pendiente de publicar en Gitea/GitHub (release no creada aún).
+- **Estado:** publicado en GitHub el 2026-12-04 como release `v1.2.0` (*Latest*),
+  con los dos instaladores y sus SHA-256 verificados por GitHub.
+  Pendiente de replicar en Gitea. Paridad macOS/Linux pendiente.
 
 ## Dónde mirar
 

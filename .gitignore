@@ -4,3 +4,4 @@ target
 node_modules/
 dist-local/
 dist-mirror/
+src-tauri/tauri.signing.conf.json

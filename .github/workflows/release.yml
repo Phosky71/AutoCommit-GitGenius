@@ -73,6 +73,15 @@ jobs:
         with:
           ref: ${{ github.event.inputs.tag || github.ref }}
 
+      # The release checkout uses the requested tag, which may predate the
+      # signing scripts. Fetch them from the workflow revision itself.
+      - name: Checkout signing tooling
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.workflow_sha || github.ref }}
+          path: .ci
+          sparse-checkout: scripts/ci
+
       - name: Install dependencies (Ubuntu only)
         if: matrix.platform == 'ubuntu-22.04'
         run: |
@@ -95,15 +104,57 @@ jobs:
         with:
           toolchain: '1.99.1'
 
+      # Code signing is opt-in and gated on complete secret sets. With no
+      # secrets the script exports nothing and the build stays unsigned.
+      - name: Prepare code-signing (conditional)
+        shell: bash
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_ARTIFACT_SIGNING_ENDPOINT: ${{ vars.AZURE_ARTIFACT_SIGNING_ENDPOINT }}
+          AZURE_ARTIFACT_SIGNING_ACCOUNT: ${{ vars.AZURE_ARTIFACT_SIGNING_ACCOUNT }}
+          AZURE_ARTIFACT_SIGNING_PROFILE: ${{ vars.AZURE_ARTIFACT_SIGNING_PROFILE }}
+        run: bash .ci/scripts/ci/prepare-signing.sh
+
+      - name: Import Windows PFX (conditional)
+        if: matrix.platform == 'windows-latest' && env.WINDOWS_SIGNING_MODE == 'pfx'
+        shell: pwsh
+        env:
+          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+          WINDOWS_TIMESTAMP_URL: ${{ vars.WINDOWS_TIMESTAMP_URL }}
+        run: ./.ci/scripts/ci/import-windows-pfx.ps1
+
+      - name: Install Azure Artifact Signing CLI (conditional)
+        if: matrix.platform == 'windows-latest' && env.WINDOWS_SIGNING_MODE == 'azure'
+        shell: pwsh
+        run: cargo install artifact-signing-cli --version 0.12.0
+
       - name: Build and Publish Tauri app
         uses: tauri-apps/tauri-action@fce9c6108b31ea247710505d3aaaa893ee6768d4 # v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
-          # Sin `args`: `--locked` es un flag de cargo, no de `tauri build`, y la
-          # acción pasa este valor tal cual a la CLI. Cargo.lock ya está versionado.
+          # `args` queda vacío si no hay firma; con firma apunta al overlay
+          # generado en src-tauri/tauri.signing.conf.json (ignorado por Git).
+          # No se pasa `--locked`: es un flag de cargo, no de `tauri build`,
+          # y Cargo.lock ya está versionado.
           tagName: ${{ github.event.inputs.tag || github.ref_name }}
           releaseName: 'AutoCommit ${{ github.event.inputs.tag || github.ref_name }}'
           releaseBody: 'Revisa el código fuente y las notas de la versión.'
           releaseDraft: ${{ github.event_name == 'workflow_dispatch' && false || true }}
           prerelease: false
+          # Vacío si no hay firma configurada; con firma apunta al config generado.
+          args: ${{ env.TAURI_BUILD_ARGS }}

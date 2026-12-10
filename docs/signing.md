@@ -199,12 +199,23 @@ falla. **No se toca en este cambio.**
 
    Debe mostrar `Status: Valid` y `SignerCertificate` de Operia.
 
-### Prueba pendiente
+### Validación sin publicar
 
-La prueba real de CI **no se ha ejecutado** en esta tarea: la restricción es local, sin push ni
-`workflow_dispatch`. La validación local cubre el parseo del workflow, las guardas (sin
-secretos / parcial / completo stub) y el build Windows sin firmar. La prueba con certificados
-reales queda bloqueada hasta que el operador re-verifique identidad y remotos y autorice subida.
+`workflow_dispatch` acepta el input `publish` (default `true`). Las validaciones deben usar
+**`publish=false`**: ejecuta `tauri build` + `actions/upload-artifact`, **no** ejecuta
+`tauri-action` y **no** toca ninguna release. `publish=true` queda reservado para releases
+reales.
+
+> **Incidente 2026-12-10:** un dispatch de prueba con `publish=true` (run `48641640538`)
+> reemplazó los assets Windows de `v1.2.0` porque `tauri-action` borra los assets con el
+> mismo nombre. Se restauraron los originales desde `dist-local/v1.2.0/`:
+> `be2fef7f…` (`.exe`) y `d610252f…` (`.msi`); el release conservó ID y fechas.
+> Regla permanente: **validaciones siempre `publish=false`**.
+
+La validación build-only sin secretos se ejecutó el 2026-12-10 con `publish=false` (run
+`48647416608`): artifact `autocommit-windows-v1.2.0` con los dos instaladores Windows
+`NotSigned`, release `v1.2.0` intacta (9 assets, mismos digests). La prueba con certificados
+reales sigue pendiente hasta que el operador los aporte y autorice el release.
 
 ---
 

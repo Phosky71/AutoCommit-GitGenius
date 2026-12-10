@@ -38,11 +38,31 @@ Flujo real seguido para 1.2.0 (cerrada en código en master `fa41618`) y previst
      **Probado en real:** Linux/macOS el 2026-12-05 y macOS Intel el 2026-12-10.
      `platforms=macos-intel` compila solo Intel en `macos-15-intel` (los runners `macos-13`
      ya no existen) y **añade** los assets a la release existente sin recrearla.
+     **Validación sin publicar:** el input `publish` (default `true`) permite ejecutar
+     `workflow_dispatch` con `publish=false`: hace solo `tauri build` + sube un artifact,
+     sin ejecutar `tauri-action` ni tocar la release. **Toda validación debe usar
+     `publish=false`; `publish=true` solo para releases reales.**
    - **(b) Espejo a Gitea:** `node scripts/mirror-release-to-gitea.mjs --tag vX.Y.Z`.
      Requiere el repo y el tag ya empujados a Gitea y un token de API con `write:repository`
      y `read:user`. Descarga los assets de GitHub, los sube al release equivalente de Gitea
      y verifica SHA-256. Ver `scripts/README.md`.
      **Ejecutado para `v1.2.0` el 2026-12-10:** release #14 con los 9 assets y 9/9 SHA-256 OK.
+
+### Incidente de validación (2026-12-10)
+
+Un `workflow_dispatch` de prueba con `publish=true` (run `48641640538`) reemplazó los dos
+assets Windows de `v1.2.0`: `tauri-action` **borra los assets con el mismo nombre** antes de
+subir los nuevos. Se restauraron los originales desde `dist-local/v1.2.0/`:
+
+- `AutoCommit_1.2.0_x64-setup.exe` — SHA-256 `be2fef7f3bc658162f6c461480426aa90650bde891b24d10f84791f7f5e9db90`
+- `AutoCommit_1.2.0_x64_en-US.msi` — SHA-256 `d610252fc3b63690c21138ff41692ac240c11ee16a90245421fd1729a6e8a1d0`
+
+El release conservó ID y fechas. **Regla permanente: las validaciones siempre usan
+`publish=false`; `publish=true` solo para releases reales.**
+
+La validación build-only se ejecutó el 2026-12-10 con `publish=false` (run `48647416608`):
+artifact `autocommit-windows-v1.2.0` con los dos instaladores `NotSigned`; la release
+`v1.2.0` no cambió (9 assets, mismos digests `be2fef7f…` / `d610252f…`).
 
 ### Lecciones aprendidas
 

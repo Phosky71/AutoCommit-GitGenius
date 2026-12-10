@@ -6,8 +6,10 @@
 
 - **Runner asumido:** Linux (`ubuntu-latest`). Genera un ejecutable Linux, un `.tar.gz` y, si el runner puede, un `.deb`. No genera instaladores de Windows (NSIS/MSI).
 - **Requisitos antes de activarlo:** runner de Gitea configurado, secreto `RELEASE_TOKEN` con permiso de escritura sobre releases, etiquetas de runner verificadas y **acciones fijadas por SHA** (pendiente de verificar con red; actualmente se usan tags).
-- **Build local 1.2.0:** existen instaladores Windows (NSIS + MSI) compilados en local en `dist-local/v1.2.0/` (no versionados). La release 1.2.0 **no** está publicada ni en Gitea ni en GitHub; pendiente de publicación manual.
-- **GitHub CI:** añadido `.github/workflows/ci.yml` para PRs (cargo check/clippy/fmt + validate-versions). El workflow `release.yml` usa `npm ci`. Los workflows no se pueden probar localmente.
+- **Release 1.2.0 publicada:** en GitHub (9 assets) y **replicada en Gitea el 2026-12-10**
+  con `scripts/mirror-release-to-gitea.mjs` (release #14, 9/9 SHA-256 verificado). El flujo
+  activo es el workflow de GitHub + espejo; este parche sigue siendo un borrador inactivo.
+- **GitHub CI:** añadido `.github/workflows/ci.yml` para PRs (cargo check/clippy/fmt + validate-versions). El workflow `release.yml` usa `npm ci` y se ha probado en real (Linux/macOS 2026-12-05, macOS Intel 2026-12-10).
 
 ### Cómo recuperarlo
 

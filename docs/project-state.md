@@ -41,10 +41,11 @@ Aplicación de escritorio (Tauri v2 + Rust + frontend HTML/CSS/JS) que automatiz
   `platforms=macos-intel` (run `48552574893`), en verde en ~8m21s. Añadió
   `AutoCommit_1.2.0_x64.dmg` (10,1 MB) y `AutoCommit_x64.app.tar.gz` (9,1 MB) a la misma
   release, sin recrearla.
-- **Pendiente FUERA del repo:** verificar el pinning por SHA de las acciones con red; replicar
-  las releases en Gitea. `RELEASE_TOKEN` **no** hace falta: el workflow usa `GITHUB_TOKEN`.
-  El espejo a Gitea está bloqueado por la ausencia de `GITEA_TOKEN` en el entorno; el script
-  `scripts/mirror-release-to-gitea.mjs` está listo y documentado.
+- **Réplica en Gitea (HECHO el 2026-12-10):** release #14 publicada en Gitea con los **mismos
+  9 assets** que GitHub y **SHA-256 9/9 verificado** por re-descarga. Creada con
+  `scripts/mirror-release-to-gitea.mjs --tag v1.2.0`, idempotente para futuros releases.
+- **Pendiente FUERA del repo:** verificar el pinning por SHA de las acciones con red.
+  `RELEASE_TOKEN` **no** hace falta: el workflow usa `GITHUB_TOKEN`.
 
 ## Cierre de auditoría (37 hallazgos)
 
@@ -80,8 +81,8 @@ El informe original contiene 37 hallazgos (AUD-001 a AUD-037): **todos 37 están
    y configurar el entorno (runner, secreto `RELEASE_TOKEN`, etiquetas verificadas).~~
    **HECHO el 2026-12-04 en GitHub.** v1.2.0 es la release *Latest* con los dos
    instaladores de Windows x64; v1.1.3 se publicó solo con código.
-   **Gitea (2026-12-10):** repositorio y tag `v1.2.0` sincronizados. El release con assets
-   queda pendiente de `GITEA_TOKEN`; ver `scripts/mirror-release-to-gitea.mjs`.
+   **Gitea (2026-12-10):** repo y tag `v1.2.0` sincronizados; release replicado con los
+   9 assets y SHA-256 9/9 (`scripts/mirror-release-to-gitea.mjs`).
    `RELEASE_TOKEN` no es necesario: el workflow usa `GITHUB_TOKEN`.
 2. ~~**Paridad macOS/Linux de v1.2.0:** lanzar `release.yml` por `workflow_dispatch` o
    compilar en esas plataformas. Las releases 1.1.1 y 1.1.2 sí incluían `.dmg`,
@@ -116,7 +117,7 @@ El informe original contiene 37 hallazgos (AUD-001 a AUD-037): **todos 37 están
   El build local solo contiene los dos instaladores de Windows; los de Linux, macOS arm64 e
   macOS Intel se compilaron en GitHub Actions (2026-12-05 y 2026-12-10) y se adjuntaron a
   la misma release, que reúne **9 assets** de tres plataformas.
-  **Gitea:** repo y tag sincronizados; release pendiente de `GITEA_TOKEN`.
+  **Gitea:** release `v1.2.0` con los mismos 9 assets; SHA-256 9/9 verificado.
 
 ## Dónde mirar
 

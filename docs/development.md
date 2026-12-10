@@ -39,9 +39,10 @@ Flujo real seguido para 1.2.0 (cerrada en código en master `fa41618`) y previst
      `platforms=macos-intel` compila solo Intel en `macos-15-intel` (los runners `macos-13`
      ya no existen) y **añade** los assets a la release existente sin recrearla.
    - **(b) Espejo a Gitea:** `node scripts/mirror-release-to-gitea.mjs --tag vX.Y.Z`.
-     Requiere el repo y el tag ya empujados a Gitea y `GITEA_TOKEN` con `write:repository`
+     Requiere el repo y el tag ya empujados a Gitea y un token de API con `write:repository`
      y `read:user`. Descarga los assets de GitHub, los sube al release equivalente de Gitea
      y verifica SHA-256. Ver `scripts/README.md`.
+     **Ejecutado para `v1.2.0` el 2026-12-10:** release #14 con los 9 assets y 9/9 SHA-256 OK.
 
 ### Lecciones aprendidas
 

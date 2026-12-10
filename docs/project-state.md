@@ -44,6 +44,10 @@ Aplicación de escritorio (Tauri v2 + Rust + frontend HTML/CSS/JS) que automatiz
 - **Réplica en Gitea (HECHO el 2026-12-10):** release #14 publicada en Gitea con los **mismos
   9 assets** que GitHub y **SHA-256 9/9 verificado** por re-descarga. Creada con
   `scripts/mirror-release-to-gitea.mjs --tag v1.2.0`, idempotente para futuros releases.
+- **Token de Gitea validado (2026-12-10):** el `GITEA_TOKEN` de usuario responde **200** en
+  `/api/v1/user` y en el repo. Re-ejecución idempotente: release #14 reutilizado,
+  **0 assets subidos · 9 ya presentes · 9/9 SHA-256 OK**. Scopes exactos:
+  `read:repository`, `write:repository`, `read:user` (ver `scripts/README.md`).
 - **Pendiente FUERA del repo:** verificar el pinning por SHA de las acciones con red.
   `RELEASE_TOKEN` **no** hace falta: el workflow usa `GITHUB_TOKEN`.
 

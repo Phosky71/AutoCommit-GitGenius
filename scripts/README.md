@@ -20,6 +20,35 @@ Replica en Gitea los assets de un release de GitHub (por defecto
 
 3. `gh` autenticado, o `GITHUB_TOKEN` en el entorno.
 
+### Crear el token
+
+En Gitea: **Settings → Applications → Access Tokens → Generate**. Marca exactamente:
+
+| Scope | Para qué |
+|---|---|
+| `read:repository` | Leer el repo, el tag y los assets |
+| `write:repository` | Crear el release y subir assets |
+| `read:user` | Resolver el usuario para la verificación por Basic auth |
+
+> **Un token sin scopes marcados no tiene permisos.** Es válido (40 hex) pero devuelve
+> **403** en `/api/v1/user` y **404** en el repo, como si no existiera. No es un problema
+> del script: hay que regenerarlo con los tres scopes.
+
+Validación previa (sin imprimir el token):
+
+```powershell
+$env:GITEA_TOKEN = [Environment]::GetEnvironmentVariable('GITEA_TOKEN','User')
+# Ambos deben devolver 200:
+#   GET /api/v1/user
+#   GET /api/v1/repos/OPERIASYSTEMS/AutoCommit-GitGenius
+```
+
+> **Nota histórica (2026-12-10):** durante la primera réplica se usó de forma transitoria
+> la credencial almacenada en Windows Credential Manager porque el token de usuario aún no
+> tenía scopes. Fue solo un *fallback* puntual, no el procedimiento soportado. La
+> re-ejecución idempotente posterior validó el flujo completo usando únicamente
+> `GITEA_TOKEN` (0 assets subidos, 9/9 SHA-256 OK).
+
 ### Variables de entorno
 
 | Variable | Obligatoria | Descripción |

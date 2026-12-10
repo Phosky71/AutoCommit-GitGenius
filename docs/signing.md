@@ -7,6 +7,35 @@
 
 ---
 
+## Estado actual y decisión
+
+### Estado
+
+- La firma está **cableada en CI** de forma condicional a secretos (`release.yml` +
+  `scripts/ci/prepare-signing.sh`).
+- Está **validada build-only** (`publish=false`, run `48647416608`, 2026-12-10): los artefactos
+  se generan sin firmar y la release no se toca.
+- Está **inactiva**: no hay secretos de firma configurados.
+
+### Decisión (2026-12-10)
+
+**No comprar certificados de firma por ahora.** AutoCommit se distribuye como herramienta para
+desarrolladores técnicos, que saben abrir aplicaciones sin firma:
+
+- **macOS:** clic derecho sobre la app → **Abrir** (Gatekeeper).
+- **Windows:** SmartScreen → **Más información** → **Ejecutar de todos modos**.
+
+**Coste evitado:** ~**220 USD/año** (Apple Developer Program 99 USD + Azure Artifact Signing
+~120 USD).
+
+**Condición de revisión:** reconsiderar la firma si AutoCommit pasa a ser un producto
+público/venta o si la tasa de abandono por las advertencias de Gatekeeper/SmartScreen es alta.
+
+**Nota:** la infraestructura ya está lista. Solo falta que el operador añada los secretos
+descritos en este documento para activar la firma; no hay que cambiar código ni CI.
+
+---
+
 ## 1. Cómo funciona el cableado condicional
 
 `release.yml` ejecuta `scripts/ci/prepare-signing.sh` antes del build. El script aplica una

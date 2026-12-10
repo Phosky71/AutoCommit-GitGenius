@@ -42,6 +42,8 @@ Flujo real seguido para 1.2.0 (cerrada en código en master `fa41618`) y previst
      `workflow_dispatch` con `publish=false`: hace solo `tauri build` + sube un artifact,
      sin ejecutar `tauri-action` ni tocar la release. **Toda validación debe usar
      `publish=false`; `publish=true` solo para releases reales.**
+     **Firma de código:** cableada y condicionada a secretos, pero **desactivada por decisión**
+     (2026-12-10: no comprar certificados). Ver [docs/signing.md](signing.md).
    - **(b) Espejo a Gitea:** `node scripts/mirror-release-to-gitea.mjs --tag vX.Y.Z`.
      Requiere el repo y el tag ya empujados a Gitea y un token de API con `write:repository`
      y `read:user`. Descarga los assets de GitHub, los sube al release equivalente de Gitea

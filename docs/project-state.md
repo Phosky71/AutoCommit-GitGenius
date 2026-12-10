@@ -22,21 +22,29 @@ Aplicación de escritorio (Tauri v2 + Rust + frontend HTML/CSS/JS) que automatiz
   - **v1.1.3** publicada como release **solo de código** (sin binarios), con notas
     generadas de los 100 commits de `v1.1.2..v1.1.3`.
   - `master` se publicó por fast-forward (`80ed3b4..e7e3cfe`, 118 commits).
-- **Paridad de plataformas v1.2.0 (HECHO el 2026-12-05):** la release *Latest* `v1.2.0`
-  incluye **7 assets** de tres plataformas:
+- **Paridad de plataformas v1.2.0 (HECHO el 2026-12-05; macOS Intel el 2026-12-10):** la release *Latest* `v1.2.0`
+  incluye **9 assets** de tres plataformas y dos arquitecturas de macOS:
   - Windows x64: `.exe` (NSIS) y `.msi`
   - Linux x64: `.AppImage`, `.deb` y `.rpm`
-  - macOS arm64: `.dmg` y `.app.tar.gz`
+  - macOS arm64: `AutoCommit_1.2.0_aarch64.dmg` y `AutoCommit_aarch64.app.tar.gz`
+  - macOS Intel (x64): `AutoCommit_1.2.0_x64.dmg` y `AutoCommit_x64.app.tar.gz`
 
-  Los Linux y macOS se añadieron con `workflow_dispatch` y **no recrearon la release**:
-  conserva su fecha original y los assets de Windows quedaron intactos byte a byte.
+  Los Linux, macOS y el target Intel se añadieron con `workflow_dispatch` y **no recrearon la release**:
+  conserva su fecha original y los assets previos quedaron intactos byte a byte.
 - **`release.yml` probado en real (HECHO el 2026-12-05):** los runs de Linux y macOS
   terminaron en verde. Se corrigieron dos defectos que impedían el dispatch:
   `matrix` no es válido en el `if` de un job (resuelto con un job `setup` que publica la
   matrix como output, `9f95bb2`) y `--locked` es un flag de cargo, no de `tauri build`
   (`8ef283d`).
-- **Pendiente FUERA del repo:** configurar secretos de CI (`RELEASE_TOKEN`); verificar el
-  pinning por SHA de las acciones con red; replicar las releases en Gitea.
+- **macOS Intel (HECHO el 2026-12-10):** `release.yml` incorpora el runner **`macos-15-intel`**
+  (los runners Intel vigentes; `macos-13` ya no existe). Dispatch de `v1.2.0` con
+  `platforms=macos-intel` (run `48552574893`), en verde en ~8m21s. Añadió
+  `AutoCommit_1.2.0_x64.dmg` (10,1 MB) y `AutoCommit_x64.app.tar.gz` (9,1 MB) a la misma
+  release, sin recrearla.
+- **Pendiente FUERA del repo:** verificar el pinning por SHA de las acciones con red; replicar
+  las releases en Gitea. `RELEASE_TOKEN` **no** hace falta: el workflow usa `GITHUB_TOKEN`.
+  El espejo a Gitea está bloqueado por la ausencia de `GITEA_TOKEN` en el entorno; el script
+  `scripts/mirror-release-to-gitea.mjs` está listo y documentado.
 
 ## Cierre de auditoría (37 hallazgos)
 
@@ -72,22 +80,27 @@ El informe original contiene 37 hallazgos (AUD-001 a AUD-037): **todos 37 están
    y configurar el entorno (runner, secreto `RELEASE_TOKEN`, etiquetas verificadas).~~
    **HECHO el 2026-12-04 en GitHub.** v1.2.0 es la release *Latest* con los dos
    instaladores de Windows x64; v1.1.3 se publicó solo con código.
-   Queda pendiente replicarlo en Gitea y configurar `RELEASE_TOKEN`.
+   **Gitea (2026-12-10):** repositorio y tag `v1.2.0` sincronizados. El release con assets
+   queda pendiente de `GITEA_TOKEN`; ver `scripts/mirror-release-to-gitea.mjs`.
+   `RELEASE_TOKEN` no es necesario: el workflow usa `GITHUB_TOKEN`.
 2. ~~**Paridad macOS/Linux de v1.2.0:** lanzar `release.yml` por `workflow_dispatch` o
    compilar en esas plataformas. Las releases 1.1.1 y 1.1.2 sí incluían `.dmg`,
    `.AppImage` y `.deb`; la 1.2.0 solo tiene Windows x64.~~
-   **HECHO el 2026-12-05.** La release `v1.2.0` tiene 7 assets: Windows x64 (`.exe`,
-   `.msi`), Linux x64 (`.AppImage`, `.deb`, `.rpm`) y macOS arm64 (`.dmg`,
-   `.app.tar.gz`). Añadidos por `workflow_dispatch`; release no recreada y assets de
-   Windows intactos.
+   **HECHO el 2026-12-05.** La release `v1.2.0` tiene **9 assets**: Windows x64 (`.exe`,
+   `.msi`), Linux x64 (`.AppImage`, `.deb`, `.rpm`), macOS arm64 (`.dmg`,
+   `.app.tar.gz`) y macOS Intel x64 (`.dmg`, `.app.tar.gz`). Linux, macOS arm64 e Intel
+   se añadieron por `workflow_dispatch`; release no recreada y assets previos intactos.
 3. ~~Probar macOS y Linux y la primera pasada de `ci.yml`/`release.yml` en real; después
    valorar publicar con el workflow conservado.~~
    **HECHO el 2026-12-05.** Runs de Linux (6m32s) y macOS (6m21s) en verde. Dos defectos
    corregidos por el camino: `matrix` en el `if` del job (`9f95bb2`) y `--locked`
    pasado a `tauri build`, que es flag de cargo (`8ef283d`).
-4. **macOS Intel (opcional):** añadir una entrada extra a la matrix con
+4. ~~**macOS Intel (opcional):** añadir una entrada extra a la matrix con
    `--target x86_64-apple-darwin` para generar `.dmg` de Mac Intel. El runner
-   `macos-latest` es arm64, así que hoy solo se publica Apple Silicon.
+   `macos-latest` es arm64, así que hoy solo se publica Apple Silicon.~~
+   **HECHO el 2026-12-10.** Entrada `macos-intel` en `platforms` y runner
+   `macos-15-intel` en la matrix (`macos-13` ya no existe). Dispatch de `v1.2.0`:
+   `.dmg` y `.app.tar.gz` x64 añadidos a la release.
 5. Acciones de GitHub fijadas por SHA (verificar con red).
 6. Firmar binarios, añadir capturas de pantalla, probar directamente la persistencia atómica de `persist_config` y ejecutar `cargo audit`/`npm audit` en local.
 
@@ -100,10 +113,10 @@ El informe original contiene 37 hallazgos (AUD-001 a AUD-037): **todos 37 están
   - `AutoCommit_1.2.0_x64_en-US.msi` — 12,730,368 bytes (12.14 MiB)
   - `SHA256SUMS.txt` — hashes SHA-256 de los dos instaladores.
 - **Estado:** publicado en GitHub el 2026-12-04 como release `v1.2.0` (*Latest*).
-  El build local solo contiene los dos instaladores de Windows; los de Linux y macOS se
-  compilaron después en GitHub Actions (2026-12-05) y se adjuntaron a la misma release,
-  que ya reúne **7 assets** de tres plataformas.
-  Pendiente de replicar en Gitea.
+  El build local solo contiene los dos instaladores de Windows; los de Linux, macOS arm64 e
+  macOS Intel se compilaron en GitHub Actions (2026-12-05 y 2026-12-10) y se adjuntaron a
+  la misma release, que reúne **9 assets** de tres plataformas.
+  **Gitea:** repo y tag sincronizados; release pendiente de `GITEA_TOKEN`.
 
 ## Dónde mirar
 

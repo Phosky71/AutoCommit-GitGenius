@@ -33,8 +33,15 @@ Flujo real seguido para 1.2.0 (cerrada en código en master `fa41618`) y previst
 4. **Fusión:** crear una rama temporal desde `origin/master` y fusionar el PR con `--no-ff`; el commit de fusión es el que se taggea.
 5. **Tag:** crear un tag anotado `vX.Y.Z` sobre el commit de fusión y empujarlo. No mover ni recrear tags existentes.
 6. **Publicación:** hay dos caminos.
-   - **(a) GitHub Releases:** `.github/workflows/release.yml` usa `tauri-apps/tauri-action` y se dispara al empujar un tag a un remoto de GitHub. Se conserva, pero **no se ha probado con el código actual**. Antes de usarlo, probar macOS y Linux y ejecutar la primera pasada de `ci.yml`.
-   - **(b) Release manual en Gitea:** subir a la release los instaladores generados en `dist-local/` y `SHA256SUMS.txt`. Pendiente de configurar el entorno de Gitea.
+   - **(a) GitHub Releases:** `.github/workflows/release.yml` usa `tauri-apps/tauri-action` y
+     se dispara al empujar un tag `v*` o por `workflow_dispatch` con `tag` + `platforms`.
+     **Probado en real:** Linux/macOS el 2026-12-05 y macOS Intel el 2026-12-10.
+     `platforms=macos-intel` compila solo Intel en `macos-15-intel` (los runners `macos-13`
+     ya no existen) y **añade** los assets a la release existente sin recrearla.
+   - **(b) Espejo a Gitea:** `node scripts/mirror-release-to-gitea.mjs --tag vX.Y.Z`.
+     Requiere el repo y el tag ya empujados a Gitea y `GITEA_TOKEN` con `write:repository`
+     y `read:user`. Descarga los assets de GitHub, los sube al release equivalente de Gitea
+     y verifica SHA-256. Ver `scripts/README.md`.
 
 ### Lecciones aprendidas
 

@@ -10,7 +10,7 @@ on:
         required: true
         type: string
       platforms:
-        description: 'Plataformas a compilar. "all" compila las tres.'
+        description: 'Plataformas a compilar. "all" compila todas.'
         required: true
         default: 'all'
         type: choice
@@ -18,6 +18,7 @@ on:
           - all
           - linux
           - macos
+          - macos-intel
           - windows
 
 permissions:
@@ -36,19 +37,21 @@ jobs:
           EVENT: ${{ github.event_name }}
           PLATFORMS: ${{ github.event.inputs.platforms }}
         run: |
-          ALL='{"include":[{"platform":"ubuntu-22.04","key":"linux"},{"platform":"macos-latest","key":"macos"},{"platform":"windows-latest","key":"windows"}]}'
+          ALL='{"include":[{"platform":"ubuntu-22.04","key":"linux"},{"platform":"macos-latest","key":"macos"},{"platform":"macos-15-intel","key":"macos-intel"},{"platform":"windows-latest","key":"windows"}]}'
           LINUX='{"include":[{"platform":"ubuntu-22.04","key":"linux"}]}'
           MACOS='{"include":[{"platform":"macos-latest","key":"macos"}]}'
+          MACOS_INTEL='{"include":[{"platform":"macos-15-intel","key":"macos-intel"}]}'
           WINDOWS='{"include":[{"platform":"windows-latest","key":"windows"}]}'
 
           if [ "$EVENT" != "workflow_dispatch" ]; then
             SELECTED="$ALL"
           else
             case "$PLATFORMS" in
-              linux)   SELECTED="$LINUX" ;;
-              macos)   SELECTED="$MACOS" ;;
-              windows) SELECTED="$WINDOWS" ;;
-              *)       SELECTED="$ALL" ;;
+              linux)       SELECTED="$LINUX" ;;
+              macos)       SELECTED="$MACOS" ;;
+              macos-intel) SELECTED="$MACOS_INTEL" ;;
+              windows)     SELECTED="$WINDOWS" ;;
+              *)           SELECTED="$ALL" ;;
             esac
           fi
 
